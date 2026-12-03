@@ -1,0 +1,1 @@
+{"model": "IDEA-Research/grounding-dino-tiny", "meta": {"prompt": "car . truck . bus . van .", "box_thr": 0.25, "text_thr": 0.2, "tile": 640, "overlap": 0.2}, "boxes": [{"label": "truck", "conf": 0.35355764627456665, "xyxy": [959.6094055175781, 2128.423355102539, 1139.5364990234375, 2512.4190979003906]}]}

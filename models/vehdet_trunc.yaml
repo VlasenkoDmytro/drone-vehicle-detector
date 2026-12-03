@@ -1,0 +1,36 @@
+# Детектор "trunc": yolo26n, обрізаний до P4.
+# Зміни відносно yolo26n:
+#   - шари 0-6 (до P4, stride 16) точно як у yolo26n (width 0.25): їхні ваги COCO
+#     переносяться з yolo26n.pt
+#   - весь P5 (stride 32) прибрано: замість шарів 7-10 лише SPPF на P4
+#   - легкий neck P4 -> P3 -> P4 і голова P3 + P4
+#   - nc = 1 (vehicle)
+# reg_max = 1 і end2end (NMS-free) як у стандартному YOLO26.
+# Параметрів: 534k під час навчання (дві голови), 491k у детекторі для борту
+# (гілка one2many видаляється під час fuse / експорту).
+
+nc: 1
+end2end: True
+reg_max: 1
+depth_multiple: 0.50
+width_multiple: 0.25
+max_channels: 1024
+
+backbone:
+  - [-1, 1, Conv, [64, 3, 2]] # 0-P1/2      ┐
+  - [-1, 1, Conv, [128, 3, 2]] # 1-P2/4     │
+  - [-1, 2, C3k2, [256, False, 0.25]] # 2   │ ті самі шари,
+  - [-1, 1, Conv, [256, 3, 2]] # 3-P3/8     │ що й у yolo26n:
+  - [-1, 2, C3k2, [512, False, 0.25]] # 4   │ ваги з COCO
+  - [-1, 1, Conv, [512, 3, 2]] # 5-P4/16    │
+  - [-1, 2, C3k2, [512, True]] # 6          ┘
+  - [-1, 1, SPPF, [512, 5, 3, True]] # 7
+
+head:
+  - [-1, 1, nn.Upsample, [None, 2, "nearest"]]
+  - [[-1, 4], 1, Concat, [1]] # cat backbone P3
+  - [-1, 1, C3k2, [256, False]] # 10 (P3/8)
+  - [-1, 1, Conv, [256, 3, 2]]
+  - [[-1, 7], 1, Concat, [1]] # cat P4
+  - [-1, 1, C3k2, [256, False]] # 13 (P4/16)
+  - [[10, 13], 1, Detect, [nc]] # Detect(P3, P4)

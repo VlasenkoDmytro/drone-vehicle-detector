@@ -1,0 +1,45 @@
+# --- data: у репозиторії лише розмітка й рішення перевірки; відео, кадри й тайли
+#     відтворюються скриптами (scripts/download_videos.py, scripts/pseudo_label.py --steps frames)
+data/*
+!data/labels/
+!data/labels_eval/
+!data/pseudo/
+!data/pseudo_eval/
+!data/review/
+data/review/*
+!data/review/labels_final.csv
+!data/review/labels_eval_final.csv
+!data/review/v1_dino025/
+!data/review/boxes/
+!data/review/eval/
+data/review/boxes/*.jpg
+data/review/boxes/embeddings.npz
+data/review/boxes/widget_prefs.json
+data/review/eval/overview/
+data/review/eval/embeddings.npz
+data/review/eval/widget_prefs.json
+
+# --- ваги: моделі-джерела ultralytics завантажує сам; останній чекпоінт не потрібен
+*.pt
+!models/vehdet_trunc_init.pt
+!runs/*/weights/best.pt
+
+# --- службові картинки навчання ultralytics
+runs/*/train_batch*.jpg
+
+# --- робочі копії ноутбука й файли іншого курсу
+vehicle_det.*.ipynb
+lesson_*.ipynb
+demo2.json
+train15.json
+dvclive/
+dvc.yaml
+
+# --- текст завдання (не наш)
+Task description.txt
+
+# --- середовище
+__pycache__/
+.ipynb_checkpoints/
+.vscode/
+*.part

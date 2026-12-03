@@ -1,0 +1,18 @@
+# Перевірено з Python 3.12. torch/torchvision краще ставити окремо під свою CUDA:
+# https://pytorch.org/get-started/locally/ (на CPU усе працює, але псевдорозмітка DINO дуже повільна)
+torch==2.15.0
+torchvision==0.29.2
+ultralytics==8.4.215      # детектор (YOLO26), YOLO11x для псевдорозмітки
+transformers==5.23.0      # Grounding DINO tiny (псевдорозмітка)
+sahi==0.14.1              # YOLO11x на тайлах (псевдорозмітка)
+opencv-python==5.0.0.93
+numpy==2.5.5
+pandas==3.1.1
+scipy==1.18.1
+matplotlib==3.11.2
+Pillow==13.0.0
+tqdm==4.70.1
+PyYAML==6.0.3
+# лише для ноутбука (віджет перевірки розмітки)
+ipykernel==7.4.0
+ipywidgets==8.1.9
