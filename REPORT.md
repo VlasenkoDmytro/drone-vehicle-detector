@@ -1,406 +1,408 @@
-# Drone vehicle detector — звіт
+# Drone vehicle detector — report
 
-Детальний опис того, що і як зроблено: дані, розмітка, модель, вимір, результати й наступні кроки. Стислий огляд — у [README.md](README.md), запуск — у [docs/how_to_run.md](docs/how_to_run.md), усі кроки з кодом і виводом — у ноутбуці [vehicle_det.ipynb](vehicle_det.ipynb), код — у пакеті [vehdet/](vehdet/).
+**English** · [Українська](REPORT.uk.md)
 
-**Завдання.** Детектор транспорту з одним класом `vehicle` для відео з дрона, менший за 500k параметрів, з метриками окремо для діапазонів відстані 0–200 м і 200–400 м. Розмітку треба отримати з виходу моделей і перевірити, без аерофото-датасетів, а всі рішення ухвалювати на train-даних, не на eval.
+A detailed description of what was done and how: data, labels, model, measurement, results and next steps. The short overview is in [README.md](README.md), how to run it in [docs/how_to_run.md](docs/how_to_run.md), every step with code and output in the notebook [vehicle_det.ipynb](vehicle_det.ipynb), and the code in the [vehdet/](vehdet/) package.
 
-**Результат коротко.** Модель `trunc` (обрізана yolo26n, 488 882 параметри) на трасі (`eval_F`) знаходить 77–82% авто в обох діапазонах майже без хибних спрацювань. На `eval_E` (зйомка згори з 30–40 м) вона провалюється, бо великих близьких авто в train майже немає. Окремо, як позначений експеримент після eval, другий прохід на зменшеному кадрі піднімає detection rate на `eval_E` з 0.17 до 0.72.
+**Task.** A one-class (`vehicle`) detector for drone video, under 500k parameters, with metrics reported separately for the 0–200 m and 200–400 m distance ranges. Labels must start from model output and be checked, no aerial datasets may be used, and every decision must be made on training data, not on eval.
 
-**Зміст:** [1. Data](#1-дані-та-інструменти-data) · [2. Labels](#2-розмітка-даних-labels) · [3. Labels: quality control](#3-контроль-якості-розмітки-labels-quality-control) · [4. Training](#4-навчання-моделі-training) · [5. Eval setup](#5-методика-оцінювання-eval-setup) · [6. Results](#6-результати-results) · [7. What next](#7-наступні-кроки-what-next) · [8. Свідомо не робили](#8-свідомо-не-робили) · [9. Використання AI](#9-використання-ai) · [10. Де що лежить](#10-де-що-лежить)
+**Result in short.** The `trunc` model (truncated yolo26n, 488,882 parameters) finds 77–82% of vehicles on the highway clip (`eval_F`) in both ranges with almost no false positives. On `eval_E` (shot from above at 30–40 m) it fails, because train has almost no large, close vehicles. Separately, as a clearly labeled post-eval experiment, a second pass on a downscaled frame raises detection rate on `eval_E` from 0.17 to 0.72.
 
-## 1. Дані та інструменти (Data)
+**Contents:** [1. Data](#1-data) · [2. Labels](#2-labels) · [3. Labels: quality control](#3-labels-quality-control) · [4. Training](#4-training) · [5. Eval setup](#5-eval-setup) · [6. Results](#6-results) · [7. What next](#7-what-next) · [8. What we decided not to do](#8-what-we-decided-not-to-do) · [9. Use of AI](#9-use-of-ai) · [10. Where things are](#10-where-things-are)
 
-### Відео
+## 1. Data
 
-Було використано 4 train-кліпи та eval-кліп із завдання (Pexels). Оскільки в оригінальному eval-кліпі автомобілі присутні лише на відстані приблизно 30–40 м, діапазон 200–400 м у ньому не представлений. Оскільки метрики потрібно обчислити для обох діапазонів, до eval-вибірки було додано окремий вертикальний кліп Pexels з автомобілями на більших відстанях (`eval_F`, див. нижче).
+### Videos
 
-| відео | Pexels | роль | кадр | тривалість | кадрів (крок) | авто: 0–200 / 200–400 / >400 м |
+We used the 4 train clips and the eval clip from the task (Pexels). In the original eval clip vehicles are only about 30–40 m away, so the 200–400 m range is not represented. Since metrics are required for both ranges, we added a separate vertical Pexels clip with vehicles farther away to the eval set (`eval_F`, see below).
+
+| video | Pexels | role | frame | duration | frames (step) | vehicles: 0–200 / 200–400 / >400 m |
 |---|---|---|---|---|---|---|
-| `train_A` | [8968356](https://www.pexels.com/video/8968356/) | train | 1920×1080 | 19 с | 20 (1 с) | 39 / 474 / 347 |
-| `train_B` | [5382494](https://www.pexels.com/video/5382494/) | **val** | 3840×2160 | 31 с | 32 (1 с) | 102 / 178 / 170 |
-| `train_C` | [8457857](https://www.pexels.com/video/8457857/) | train | 3840×2160 | 17 с | 17 (1 с) | 337 / 176 / 11 |
-| `train_D` | [3405804](https://www.pexels.com/video/3405804/) | train | 3840×2160 | 25 с | 25 (1 с) | 1129 / 277 / 36 |
-| `eval_E` | [32179597](https://www.pexels.com/video/32179597/) | eval, оригінальний | 2160×3840 | 31 с | 11 (3 с) | 29 / 0 / 0 |
-| `eval_F` | [30106963](https://www.pexels.com/video/30106963/) | eval, доданий | 2160×3840 | 50 с | 17 (3 с) | 105 / 123 / 408 |
+| `train_A` | [8968356](https://www.pexels.com/video/8968356/) | train | 1920×1080 | 19 s | 20 (1 s) | 39 / 474 / 347 |
+| `train_B` | [5382494](https://www.pexels.com/video/5382494/) | **val** | 3840×2160 | 31 s | 32 (1 s) | 102 / 178 / 170 |
+| `train_C` | [8457857](https://www.pexels.com/video/8457857/) | train | 3840×2160 | 17 s | 17 (1 s) | 337 / 176 / 11 |
+| `train_D` | [3405804](https://www.pexels.com/video/3405804/) | train | 3840×2160 | 25 s | 25 (1 s) | 1129 / 277 / 36 |
+| `eval_E` | [32179597](https://www.pexels.com/video/32179597/) | eval, original | 2160×3840 | 31 s | 11 (3 s) | 29 / 0 / 0 |
+| `eval_F` | [30106963](https://www.pexels.com/video/30106963/) | eval, added | 2160×3840 | 50 s | 17 (3 s) | 105 / 123 / 408 |
 
-Кадри train спочатку брались рідко (кожні 9 с), щоб швидко перевірити нові відео й пайплайн. Потім їх ущільнено до кадру щосекунди (94 кадри). Eval береться з кроком 3 с (28 кадрів): кожен eval-кадр перевіряється вручну повністю (розділ 2), а псевдорозмітка Grounding DINO на CPU займає ~3 хв на кадр 4K.
+Train frames were first sampled sparsely (every 9 s) to check new videos and the pipeline quickly, then densified to one frame per second (94 frames). Eval is sampled every 3 s (28 frames): every eval frame is fully reviewed by hand (section 2), and Grounding DINO pseudo-labeling on CPU takes ~3 min per 4K frame.
 
-### Чому доданий `eval_F`
+### Why `eval_F` was added
 
-В оригінальному eval-кліпі (`eval_E`) авто лише на 30–40 м, тож діапазон 200–400 м порожній. Метрики ж потрібні для обох діапазонів (правило 4). `eval_F` — такий самий вертикальний кліп Pexels, з вільною ліцензією, з трасою й авто на більших відстанях (105 / 123 авто в діапазонах 0–200 / 200–400 м). Він доповнює оригінальний кліп, а не замінює його, і, як і `eval_E`, не бере участі в жодному рішенні щодо моделі.
+In the original eval clip (`eval_E`) vehicles are only 30–40 m away, so the 200–400 m range is empty, while metrics are required for both ranges (rule 4). `eval_F` is a similar vertical Pexels clip with a free license, showing a highway with vehicles farther away (105 / 123 vehicles in the 0–200 / 200–400 m ranges). It complements the original clip rather than replacing it and, like `eval_E`, takes no part in any model decision.
 
-### Val — ціле відео `train_B`
+### Val is the whole `train_B` video
 
-Val — ціле відкладене відео, а не випадкові кадри. Сусідні кадри й тайли, що перекриваються, майже однакові, тож випадковий розподіл злив би train у val. У `train_B` є обидва діапазони. Модель, чекпоінт, кількість епох і поріг conf обираються лише на ньому (правило 1).
+Val is a whole held-out video, not random frames. Neighboring frames and overlapping tiles are nearly identical, so a random split would leak train into val. `train_B` contains both ranges. The model, checkpoint, number of epochs and conf threshold are chosen on it only (rule 1).
 
-### Відстань до авто
+### Distance to a vehicle
 
-Відстань оцінюється за розміром бокса (pinhole-модель):
+Distance is estimated from box size (pinhole model):
 
-`D = f_px · L / size_px`, де `f_px = (довга сторона / 2) / tan(FOV / 2)`.
+`D = f_px · L / size_px`, where `f_px = (long side / 2) / tan(FOV / 2)`.
 
-Припущення:
-- **FOV по довгій стороні ≈ 76°** — типовий дрон з еквівалентом 24 мм. Метаданих камери немає ні у файлах, ні на Pexels. Чутливість до FOV порахована в ноутбуці (розділ 6).
-- **Довжина авто L = 4.6 м** для всіх. Вантажівки й автобуси довші, тож відстань до них занижена. Це обмеження моделі з одним класом.
-- **Відстань — по лінії огляду** (slant range), а не по землі.
-- **Відео не обрізані** відносно оригінального кадру.
-- **Діапазон бокса** визначається за його довшою стороною.
+Assumptions:
+- **FOV along the long side ≈ 76°** — a typical drone with a 24 mm equivalent lens. There is no camera metadata in the files or on Pexels. Sensitivity to FOV is computed in the notebook (section 6).
+- **Vehicle length L = 4.6 m** for all vehicles. Trucks and buses are longer, so their distance is underestimated. This is a limitation of a one-class model.
+- **Distance is slant range** along the line of sight, not ground distance.
+- **The videos are not cropped** relative to the original frame.
+- **A box's range** is determined by its longer side.
 
-### Бюджет пікселів: чому кадр не можна стискати
+### Pixel budget: why the frame cannot be downscaled
 
-Всі відео були використані у максимально доступній роздільній здатності, оскільки автомобіль на відстані 400 м займає приблизно 28 × 11 px у кадрі шириною 3840 px. При зменшенні кадру до 640 px його розмір становив би лише близько 5 × 2 px, що суттєво ускладнює надійну детекцію малих об'єктів. Тому і навчання моделі на основі YOLO, і детекція виконуються на тайлах розміром 640 × 640 px, вирізаних з кадрів в оригінальній роздільній здатності. Для детекції малих об'єктів використовується гілка P3 (stride 8).
+All videos were used at the highest available resolution: a vehicle 400 m away is about 28 × 11 px in a 3840 px wide frame. Downscaling the frame to 640 px would shrink it to about 5 × 2 px, which makes reliable detection of small objects very hard. So both training of the YOLO-based model and detection run on 640 × 640 px tiles cut from frames at the original resolution. Small objects are detected by the P3 level (stride 8).
 
-Розрахунок: при FOV 76° для кадру 3840 px `f_px ≈ 2457`, для 1920 px (`train_A`) `f_px ≈ 1229`. Авто: 4.6 × 1.8 м.
+Calculation: at FOV 76°, `f_px ≈ 2457` for a 3840 px frame and `f_px ≈ 1229` for 1920 px (`train_A`). Vehicle: 4.6 × 1.8 m.
 
-| кадр | відстань | повна роздільність | стиснення до 1280 | стиснення до 640 |
+| frame | distance | full resolution | downscaled to 1280 | downscaled to 640 |
 |---|---|---|---|---|
-| 3840 px (B–D, eval) | 200 м | 57 × 22 px | 19 × 7 px | 9 × 4 px |
-| 3840 px (B–D, eval) | 400 м | 28 × 11 px | 9 × 4 px | 5 × 2 px |
-| 1920 px (A) | 200 м | 28 × 11 px | 19 × 7 px | 9 × 4 px |
-| 1920 px (A) | 400 м | 14 × 6 px | 9 × 4 px | 5 × 2 px |
+| 3840 px (B–D, eval) | 200 m | 57 × 22 px | 19 × 7 px | 9 × 4 px |
+| 3840 px (B–D, eval) | 400 m | 28 × 11 px | 9 × 4 px | 5 × 2 px |
+| 1920 px (A) | 200 m | 28 × 11 px | 19 × 7 px | 9 × 4 px |
+| 1920 px (A) | 400 m | 14 × 6 px | 9 × 4 px | 5 × 2 px |
 
-Найдрібніша клітинка сітки детектора YOLO має крок 8 px (рівень P3). Об'єкт, вужчий за неї, модель практично не бачить. Звідси:
-- **Найдрібніший об'єкт, який шукаємо** — авто на 400 м у кадрі 3840 px, ≈ 28 × 11 px. Залежно від FOV (65–85°) це 24–35 px завдовжки й 9–14 px завширшки, тобто приблизно одна клітинка P3 по короткій стороні. Навіть у повній роздільності ми на межі.
-- **Стискати кадр не можна:** при 640 px по довгій стороні авто на 400 м займає 5 × 2 px, і діапазон 200–400 м просто зникає.
-- **І навчання, і детекція йдуть тайлами 640 × 640 з кадру в максимальній роздільній здатності**, з перекриттям 0.2. Кадр 3840 × 2160 дає 32 тайли. Це дорожче за один прохід, але без цього діапазону 200–400 м не буде.
-- **Рівень P3 (stride 8) у детекторі обов'язковий**, а P5 (stride 32) для наших об'єктів майже не потрібен.
-- `train_A` (1920 px) на 400 м дає лише 14 × 6 px, нижче цієї межі. Такі авто лишаються в розмітці як складні приклади. На eval-кліпах (3840 px) цієї проблеми немає.
-- **Зворотний бік такого архітектурного рішення** — погіршення детекції дуже великих, близьких автомобілів через вилучення гілки P5 (stride 32): без P5 і без таких прикладів у train модель бачить їх шматками (`eval_E`, див. розділ 6).
+The finest cell of the YOLO detector grid is 8 px (level P3). The model practically cannot see an object narrower than that. Hence:
+- **The smallest object we look for** is a vehicle at 400 m in a 3840 px frame, ≈ 28 × 11 px. Depending on FOV (65–85°) this is 24–35 px long and 9–14 px wide, i.e. about one P3 cell across its short side. Even at full resolution we are at the limit.
+- **The frame cannot be downscaled:** at 640 px on the long side, a vehicle at 400 m covers 5 × 2 px, and the 200–400 m range simply disappears.
+- **Both training and detection run on 640 × 640 tiles from the frame at full resolution**, with 0.2 overlap. A 3840 × 2160 frame gives 32 tiles. This costs more than a single pass, but without it there is no 200–400 m range.
+- **The P3 level (stride 8) is mandatory in the detector**, while P5 (stride 32) is hardly needed for our objects.
+- `train_A` (1920 px) gives only 14 × 6 px at 400 m, below this limit. Such vehicles stay in the labels as hard examples. The eval clips (3840 px) do not have this problem.
+- **The downside of this architecture choice** is weaker detection of very large, close vehicles because the P5 branch is removed: without P5 and without such examples in train, the model sees them in pieces (`eval_E`, see section 6).
 
-### Зовнішні моделі (правило 3)
+### External models (rule 3)
 
-Як зовнішні попередньо навчені моделі використовувалися YOLO11x (ваги COCO), YOLO26n (ваги COCO, з яких стартує `trunc`) та open-vocabulary детектор Grounding DINO, який застосовувався як допоміжний інструмент для генерації початкових міток. Аерофото-датасети (VisDrone, AU-AIR, UAVDT тощо) не використовуються ні для навчання, ні для розмітки. Результати з одного курсу з комп'ютерного зору, згадані в розділах 4 і 7, отримано на VisDrone поза цим проєктом. Вони використані лише як аргумент при виборі підходу, а не в навчанні.
+External pretrained models: YOLO11x (COCO weights), YOLO26n (COCO weights that `trunc` starts from), and the open-vocabulary detector Grounding DINO, used as a helper to generate initial labels. Aerial datasets (VisDrone, AU-AIR, UAVDT, etc.) are used neither for training nor for labeling. The results from a computer vision course mentioned in sections 4 and 7 were obtained on VisDrone outside this project; they are used only as an argument when choosing the approach, not in training.
 
-## 2. Розмітка даних (Labels)
+## 2. Labels
 
-### Автоматична генерація псевдорозмітки
+### Automatic pseudo-labeling
 
-Для незалежної генерації початкових боксів використовувалися дві моделі: YOLO11x з вагами COCO у поєднанні із SAHI та open-vocabulary детектор Grounding DINO. Обидві моделі працювали з тайлами, але використовували різні розміри фрагментів і власні пороги впевненості. Для YOLO відбиралися класи `car`, `motorcycle`, `bus` і `truck`, які об'єднувалися в один клас `vehicle`. Grounding DINO отримував текстовий запит із назвами транспортних засобів. Результати двох моделей зіставлялися за IoU (відношення площі перетину боксів до площі їх об'єднання). Таким чином, кожен бокс потрапляв до однієї з трьох груп: `both` — моделі погодилися, `yolo_only` — виявила лише YOLO, `dino_only` — лише Grounding DINO.
+Initial boxes came from two independent models: YOLO11x with COCO weights combined with SAHI, and the open-vocabulary detector Grounding DINO. Both models worked on tiles, but with different tile sizes and their own confidence thresholds. For YOLO we kept the classes `car`, `motorcycle`, `bus` and `truck` and merged them into one class, `vehicle`. Grounding DINO received a text prompt with vehicle names. The outputs of the two models were matched by IoU (intersection over union of two boxes), so every box fell into one of three groups: `both` — the models agree, `yolo_only` — found only by YOLO, `dino_only` — found only by Grounding DINO.
 
-Параметри:
+Parameters:
 
-1. **YOLO11x (COCO) + SAHI** (детекція по тайлах зі злиттям результатів): тайли 1280, перекриття 0.2, conf (впевненість моделі) ≥ 0.15, класи car / motorcycle / bus / truck зводяться в один клас.
-2. **Grounding DINO tiny** на тайлах 640, текстовий запит `car . truck . bus . van .`, поріг бокса 0.25 і поріг тексту 0.2. Пороги підібрано на train-кадрах порівнянням з YOLO (ноутбук, розділ 4).
-3. **Злиття за IoU ≥ 0.4.** Для `both` геометрія береться з YOLO: на дрібних авто вона точніша.
-4. **Відстань і діапазон** рахуються для кожного зведеного бокса. Вони потрібні, щоб упорядкувати перевірку: неправдоподібна відстань означає підозрілий бокс.
+1. **YOLO11x (COCO) + SAHI** (tiled detection with merging of results): 1280 tiles, 0.2 overlap, conf (model confidence) ≥ 0.15; the classes car / motorcycle / bus / truck are merged into one class.
+2. **Grounding DINO tiny** on 640 tiles, text prompt `car . truck . bus . van .`, box threshold 0.25 and text threshold 0.2. The thresholds were tuned on train frames by comparison with YOLO (notebook, section 4).
+3. **Merging at IoU ≥ 0.4.** For `both`, the geometry comes from YOLO: it is more precise on small vehicles.
+4. **Distance and range** are computed for every merged box. They are used to order the review: an implausible distance marks a suspicious box.
 
-### Ручна перевірка
+### Manual review
 
-Для перевірки використовувався інтерактивний віджет із кропами об'єктів та навколишнім контекстом. Клік дозволяв підтвердити або відхилити автомобіль. Бокси, виявлені обома моделями (`both`), приймалися автоматично, а результати, щодо яких моделі не погодилися, перевірялися вручну. Пріоритет для перевірки надавався найбільш підозрілим випадкам: об'єктам із неправдоподібною формою чи розміром, боксам із низькою впевненістю моделі та об'єктам у дальньому діапазоні, де помилки особливо критичні.
+Review was done in an interactive widget showing object crops with surrounding context; a click accepts or rejects a vehicle. Boxes found by both models (`both`) were accepted automatically, and boxes the models disagreed on were reviewed by hand. The most suspicious cases came first: implausible shape or size, low model confidence, and objects in the far range, where errors matter most.
 
-Деталі:
+Details:
 
-- **Віджет** — у ноутбуці, розділ 7. Рішення пишуться в `data/review/boxes/decisions.json`, тож перевірка відтворюється без кліків. Пропущені авто й виправлені координати задаються вручну за оглядом кадру з координатною сіткою.
-- **Черга:** неправдоподібна відстань або форма — це бокс неможливого для легковика розміру; «низька впевненість» — conf біля порогу моделі; дальній діапазон — 200–400 м, де метрики найчутливіші до помилок розмітки. Усередині кадру кропи йдуть від меншого conf.
-- **Перші 12 кадрів** перевірено з порогом DINO 0.25 (відкинуто 195 з 599 боксів) і зафіксовано: повторно в чергу вони не потрапляють. Копія — `data/review/v1_dino025/`.
-- `snapshot.csv` фіксує бокси кожного кадру на момент перевірки. Якщо бокси вже перевіреного кадру змінились (наприклад, через інший поріг), експорт не запуститься.
+- **The widget** is in the notebook, section 7. Decisions are written to `data/review/boxes/decisions.json`, so the review is reproducible without clicks. Missed vehicles and corrected coordinates are entered by hand from a full-frame view with a coordinate grid.
+- **Queue:** implausible distance or shape means a box of a size impossible for a car; "low confidence" means conf near the model's threshold; the far range is 200–400 m, where metrics are most sensitive to label errors. Within a frame, crops are ordered from lowest conf.
+- **The first 12 frames** were reviewed with DINO threshold 0.25 (195 of 599 boxes rejected) and frozen: they never re-enter the queue. A copy is in `data/review/v1_dino025/`.
+- `snapshot.csv` records each frame's boxes at review time. If the boxes of an already-reviewed frame change (e.g. because of a different threshold), the export refuses to run.
 
-### Прискорення перевірки: підказки kNN
+### Faster review: kNN hints
 
-Для пошуку схожих прикладів використовувалися ембеддинги кропів, отримані з YOLO11x. Для кожного спірного бокса знаходилися найближчі (метод kNN) за косинусною подібністю вже перевірені кропи з інших кадрів. Якщо серед схожих прикладів переважали об'єкти, позначені як «не авто», такий бокс можна було відхилити без окремого перегляду. Це прискорювало розмітку, але створювало ризик відкинути й справжні автомобілі. Тому для валідаційної вибірки (`train_B`) усі бокси, відсіяні за цією підказкою, згодом були переглянуті вручну.
+To find similar examples we used crop embeddings from YOLO11x. For each disputed box we looked up the nearest already-reviewed crops from other frames (kNN, cosine similarity). If most of them were marked "not a vehicle", the box could be rejected without looking at it. This sped up labeling but risked dropping real vehicles too. So in the validation video (`train_B`) every box rejected by this hint was later reviewed by hand.
 
-Деталі: шукаються 5 найсхожіших кропів (ембеддинги YOLO11x після центрування, `vehdet/similar.py`); бокс відкидається, якщо серед них частка авто < 0.3. Кнопка «Показати все» показує й такі бокси.
+Details: the 5 most similar crops are used (YOLO11x embeddings after centering, `vehdet/similar.py`); a box is rejected if the share of vehicles among them is < 0.3. The "Show all" button shows such boxes too.
 
-Поріг обрано на вже перевірених кадрах (ноутбук, 7.3a). Він ховає ~25% спірних боксів, серед яких ~12% справжніх авто, тобто втрачається ~5% авто серед спірних. Пропустити кілька авто прийнятно заради швидкості. Підказки записуються в `decisions.json` (`hinted`), а експорт рахує окремо, скільки боксів відкинуто за підказкою.
+The threshold was chosen on already-reviewed frames (notebook, 7.3a). It hides ~25% of disputed boxes, of which ~12% are real vehicles, i.e. ~5% of vehicles among disputed boxes are lost. Missing a few vehicles is acceptable for the speed gain. Hints are recorded in `decisions.json` (`hinted`), and the export counts separately how many boxes were rejected by a hint.
 
-У val повторний перегляд охопив 408 боксів, 16 з них повернуто як авто: розмітка, за якою обирається модель, мусить бути повністю перевірена людиною.
+In val, the second look covered 408 boxes, and 16 of them were restored as vehicles: the labels the model is selected on must be fully checked by a human.
 
-### Повторна перевірка валідаційної вибірки
+### Second review of validation
 
-Після аналізу помилок навченої моделі в розмітці виявилися хибні бокси, переважно згенеровані Grounding DINO. Серед них були дахи, вікна, рекламні щити та кондиціонери. Частина помилок виникла через недолік самого віджета: на вузькому екрані обрізався правий стовпчик кропів. Після виправлення віджета всі прийняті бокси валідаційної вибірки для заданих діапазонів відстані, включно з тими, де обидві моделі погодилися, були перевірені повторно. Для відбору використовувалося розташування об'єктів за відстанню, а не результати детекції моделі. Це дозволило уникнути підлаштування валідаційної розмітки під її помилки.
+Error analysis of the trained model showed false boxes in the labels, mostly generated by Grounding DINO: roofs, windows, billboards and air conditioners. Some errors came from a flaw in the widget itself: on a narrow screen its right column of crops was cut off. After fixing the widget, all accepted validation boxes in the target distance ranges, including those both models agreed on, were reviewed again. Boxes were selected by distance, not by model detections, which avoided fitting the validation labels to the model's errors.
 
-Цифри: переглянуто всі прийняті бокси val у діапазонах 0–400 м — 359, з них 79 (22%) відкинуто.
+Numbers: all accepted val boxes in 0–400 m were reviewed — 359, of which 79 (22%) were rejected.
 
-### Суворіша перевірка тестової вибірки
+### Stricter review of the test set
 
-На тестовій вибірці всі бокси перевірялися вручну, включно з тими, щодо яких обидві моделі погодилися. Підказки для прискорення перевірки не використовувалися, бо це еталонна розмітка (GT, ground truth) для метрик. Було додано можливість перегляду кадрів повністю із сіткою, щоб знаходити пропущені автомобілі, які неможливо виявити під час перевірки окремих кропів, але оскільки така перевірка потребувала більше часу, повний перегляд усіх кадрів не вдалося завершити через обмеження часу, тому в тестовій розмітці можуть залишатися пропущені об'єкти. Також усувалися дублікати та неповні бокси, що охоплювали незначну частину автомобіля: бокс на ≥ 70% усередині іншого, у поштучних кропах їх не видно; прибрано 66.
+In the test set every box was reviewed by hand, including those both models agreed on. Review shortcuts were not used, because these are the ground truth (GT) labels for the metrics. A full-frame view with a grid was added to find missed vehicles that cannot be spotted when reviewing single crops, but this took more time and there was not enough of it to go through every frame, so the test labels may still miss some objects. Duplicates and partial boxes covering a small part of a vehicle were also removed: a box ≥ 70% inside another one, invisible in single crops; 66 removed.
 
-Обидві моделі, що використовувалися для генерації псевдорозмітки, мали труднощі з великими автомобілями, знятими майже згори (`eval_E`, ~180×380 px). Вони могли пропускати такі об'єкти, обводити лише їхню частину або обрізати бокс по межі тайла (DINO). Тому такі автомобілі додавалися до розмітки вручну, а некоректні бокси виправлялися.
+Both pseudo-labeling models struggled with large vehicles shot almost from above (`eval_E`, ~180×380 px). They could miss such objects, outline only part of them, or cut the box at a tile border (DINO). So such vehicles were added by hand and wrong boxes were fixed.
 
-**Зони ігнорування.** Для двох неоднозначних об'єктів за кущами, щодо яких неможливо було впевнено визначити, чи є вони автомобілями, були створені **зони ігнорування**. Такі області не включаються до розмітки як позитивні об'єкти, а детекції всередині них не враховуються ані як правильні спрацювання, ані як хибні спрацювання. Обидва об'єкти — у `eval_F`: 34 зони в 17 кадрах (`data/review/eval/ignore_eval.json`).
+**Ignore zones.** For two ambiguous objects behind bushes, where it was impossible to tell confidently whether they are vehicles, **ignore zones** were created. These areas are not included in the labels as positive objects, and detections inside them count neither as correct detections nor as false positives. Both objects are in `eval_F`: 34 zones in 17 frames (`data/review/eval/ignore_eval.json`).
 
-### Що вважаємо `vehicle`
+### What counts as `vehicle`
 
-Будь-який моторизований колісний транспорт, включно з гольф-карами й мотоциклами. Також до розмітки включаються частково видимі транспортні засоби: приховані деревами, тінню, дахами будівель або іншими автомобілями. Наприклад, фургон, у якого видно лише частину кузова. Таких прикладів у train-вибірці мало, а їх складно однозначно розпізнати навіть людині, тому модель, імовірно, часто їх пропускатиме.
+Any motorized wheeled vehicle, including golf carts and motorcycles. Partly visible vehicles are labeled too: hidden by trees, shade, building roofs or other vehicles — for example, a van with only part of its body visible. Train has few such examples, and they are hard to recognize even for a human, so the model will probably often miss them.
 
-## 3. Контроль якості розмітки (Labels: quality control)
+## 3. Labels: quality control
 
-### Правки розмітки (правило 2)
+### Label edits (rule 2)
 
-Серед виявлених помилок значну частину становили бокси, запропоновані лише Grounding DINO, а частину відхилено за підказками kNN без візуального перегляду. Пропущені обома моделями автомобілі в train окремо не шукалися, тому дрібні й далекі об'єкти можуть бути недораховані.
+A large share of the errors found were boxes proposed only by Grounding DINO, and some were rejected by kNN hints without visual review. Vehicles missed by both models were not searched for in train, so small and distant objects may be undercounted.
 
-Train + val — 94 кадри, eval — 28.
+Train + val — 94 frames, eval — 28.
 
-| відео | кандидатів | `both`: прийнято | `yolo_only`: прийнято / видалено | `dino_only`: прийнято / видалено | з видалених — за підказкою без перегляду | додано | виправлено | фінал |
+| video | candidates | `both`: accepted | `yolo_only`: accepted / removed | `dino_only`: accepted / removed | of removed — by hint without review | added | fixed | final |
 |---|---|---|---|---|---|---|---|---|
 | `train_A` | 1124 | 54 | 1 / 0 | 805 / 264 | 98 | 0 | 0 | 860 |
-| `train_B` (val) | 1231 | 191 | 13 / 17 | 246 / 752 | 0 (408 переглянуто, 16 повернуто) | 0 | 0 | 450 |
+| `train_B` (val) | 1231 | 191 | 13 / 17 | 246 / 752 | 0 (408 reviewed, 16 restored) | 0 | 0 | 450 |
 | `train_C` | 602 | 360 | 98 / 21 | 66 / 57 | 22 | 0 | 0 | 524 |
 | `train_D` | 1830 | 517 | 244 / 51 | 681 / 337 | 94 | 0 | 0 | 1442 |
-| **разом** | **4787** | **1122** | **356 / 89** | **1798 / 1410** | **214** | **0** | **0** | **3276** |
-| eval (`E` + `F`) | 934 | 473 (9 видалено) | 24 / 37 | 164 / 227 | — | 4 | 8 | 665 |
+| **total** | **4787** | **1122** | **356 / 89** | **1798 / 1410** | **214** | **0** | **0** | **3276** |
+| eval (`E` + `F`) | 934 | 473 (9 removed) | 24 / 37 | 164 / 227 | — | 4 | 8 | 665 |
 
-У train + val видалено 1511 боксів (32%): 1410 з них — бокси лише від DINO, 12 — `both` (лише у val, де `both` переглядались). Доданих і виправлених боксів у train немає: перевірка була зосереджена на хибних боксах, а авто, пропущені обома моделями, систематично не шукались. Тому train-розмітка може недораховувати авто, яких не побачила жодна модель, найімовірніше дрібних і далеких.
+In train + val, 1511 boxes were removed (32%): 1410 of them DINO-only, 12 `both` (only in val, where `both` was reviewed). No boxes were added or fixed in train: the review focused on false boxes, and vehicles missed by both models were not searched for systematically. So the train labels may undercount vehicles no model saw, most likely small and distant ones.
 
-### Аудит train після навчання
+### Train audit after training
 
-Під час аналізу помилок моделі на val виявилося, що частина хибних детекцій припадає на прямокутні об'єкти: вікна, білборди, вивіски та контейнери. Тому додатково перевірено, чи не були подібні об'єкти помилково включені до навчальної розмітки. Аудит виявив такі випадки в тренувальних даних: зокрема, червоні смуги бордюрів, дорожні знаки на траві та конуси.
+Error analysis on val showed that some false detections are rectangular objects: windows, billboards, signs and containers. So we additionally checked whether such objects had been wrongly included in the training labels. The audit found such cases in the training data, among others red curb stripes, road signs on grass and traffic cones.
 
-У `train_A`, `train_C`, `train_D` переглянуто прийняті бокси, чиї 5 найсхожіших кропів (kNN, лише train) здебільшого «не авто» (частка авто < 0.3). Це зроблено у два заходи (ноутбук, 7.3c і 7.3d): 105 боксів, потім ще 149.
+In `train_A`, `train_C`, `train_D` we reviewed accepted boxes whose 5 most similar crops (kNN, train only) are mostly "not a vehicle" (vehicle share < 0.3). This was done in two rounds (notebook, 7.3c and 7.3d): 105 boxes, then another 149.
 
-**Результат: 254 переглянуто, 147 не авто** (5% розмітки цих відео): `both` 23 з 62, `dino_only` 114 з 170, `yolo_only` 10 з 22. Приклади — червоні смуги бордюру в `train_D` (`both`, приймались без перегляду), дорожні знаки на траві в `train_A`, конуси в `train_C`. 124 з них — `dino_only` / `yolo_only`, прийняті при першій перевірці: людина на поштучних кропах теж пропускає не-авто.
+**Result: 254 reviewed, 147 not vehicles** (5% of these videos' labels): `both` 23 of 62, `dino_only` 114 of 170, `yolo_only` 10 of 22. Examples: red curb stripes in `train_D` (`both`, accepted without review), road signs on grass in `train_A`, traffic cones in `train_C`. 124 of them are `dino_only` / `yolo_only` accepted during the first review: a human looking at single crops also misses non-vehicles.
 
-Це показало, що автоматичне узгодження двох моделей не гарантує правильної розмітки: обидві можуть помилятися на тих самих типах об'єктів. Крім того, частина помилок залишалася навіть після первинної ручної перевірки окремих кропів. Водночас важливо, що аудит проведено вже після навчання моделі: виправлення не вносилися до `data/labels` і не вплинули на отримані результати навчання. Рішення аудиту збережені окремо в `decisions.json` (ключ `susp_reviewed`).
+This showed that agreement between two models does not guarantee correct labels: both can fail on the same kinds of objects. Some errors also survived the first manual review of single crops. Importantly, the audit was done after training: the fixes were not applied to `data/labels` and did not affect the training results. The audit decisions are stored separately in `decisions.json` (key `susp_reviewed`).
 
-Вибірка підозрілих за kNN зміщена, тож для оцінки частки помилок вона не годиться. Для цього є наступний підрозділ.
+The sample of kNN-suspicious boxes is biased, so it cannot be used to estimate error rates. The next subsection does that.
 
-### Умови автоматичного прийняття боксів: коли згоді двох моделей можна вірити
+### When to auto-accept boxes: when two models' agreement can be trusted
 
-Додатковий аналіз розмітки val та eval показав, що спільне рішення YOLO і Grounding DINO можна вважати надійним лише за достатньої впевненості DINO. За нижчої впевненості, особливо для великих боксів, обидві моделі нерідко помилялися на тих самих прямокутних об'єктах. Тому для подальшої розмітки доцільно переглядати спільні бокси з низькою впевненістю DINO, а бокси, запропоновані лише однією моделлю, перевіряти вручну. Повний ручний перегляд залишається найнадійнішим варіантом для eval.
+A further analysis of val and eval labels showed that a joint YOLO + Grounding DINO decision can be trusted only when DINO is confident enough. With lower DINO confidence, especially for large boxes, both models often failed on the same rectangular objects. So for future labeling, `both` boxes with low DINO confidence should be reviewed, and boxes proposed by a single model should always be checked by hand. Full manual review remains the most reliable option for eval.
 
-Рахується лише там, де людина бачила всі бокси: val (усі прийняті 0–400 м переглянуто вдруге) і eval (переглянуто все). Разом 2068 боксів, ноутбук 7.5.
+Computed only where a human saw every box: val (all accepted 0–400 m boxes reviewed twice) and eval (everything reviewed). 2068 boxes in total, notebook 7.5.
 
-| джерело бокса | боксів | не авто | висновок |
+| box source | boxes | not a vehicle | conclusion |
 |---|---|---|---|
-| `both`, conf DINO ≥ 0.4 | 579 | 4 (0.7%) | можна приймати без перегляду (89% усіх `both`) |
-| `both`, conf DINO < 0.4 | 73 | 16 (22%) | переглядати |
-| `dino_only`, conf ≥ 0.5 | 88 | 7 (8%) | переглядати |
-| `dino_only`, conf < 0.5 | 1269 | 944 (74%) | переглядати; більшість — не авто |
-| `yolo_only` | 59 | 24 (41%) | переглядати |
+| `both`, DINO conf ≥ 0.4 | 579 | 4 (0.7%) | can be accepted without review (89% of all `both`) |
+| `both`, DINO conf < 0.4 | 73 | 16 (22%) | review |
+| `dino_only`, conf ≥ 0.5 | 88 | 7 (8%) | review |
+| `dino_only`, conf < 0.5 | 1269 | 944 (74%) | review; most are not vehicles |
+| `yolo_only` | 59 | 24 (41%) | review |
 
-Обидві моделі помиляються разом на тих самих прямокутних об'єктах (дахи, вікна, білборди, бордюри), і тоді DINO невпевнена: з 23 відкинутих `both` у train 21 мав conf DINO < 0.4.
+Both models fail together on the same rectangular objects (roofs, windows, billboards, curbs), and then DINO is unsure: of the 23 rejected `both` boxes in train, 21 had DINO conf < 0.4.
 
-**Розмір теж важить, і всупереч очікуванню:** що більший бокс, то частіше це не авто. `both` < 100 px помиляються в 1%, ≥ 100 px — у 18%, а з DINO < 0.4 — у 52%.
+**Size matters too, contrary to expectation:** the larger the box, the more often it is not a vehicle. `both` boxes < 100 px are wrong in 1% of cases, ≥ 100 px in 18%, and with DINO < 0.4 in 52%.
 
-Частка «не авто» за розміром бокса (довша сторона):
+Share of "not a vehicle" by box size (longer side):
 
-| джерело | < 20 px | 20–30 | 30–50 | 50–100 | 100–200 | ≥ 200 px |
+| source | < 20 px | 20–30 | 30–50 | 50–100 | 100–200 | ≥ 200 px |
 |---|---|---|---|---|---|---|
 | `both` | 1% | 0% | 1% | 3% | 16% | 20% |
 | `dino_only` | 29% | 58% | 76% | 87% | 95% | 94% |
-| `yolo_only` | 0 з 4 | 0 з 3 | 25% | 43% | 43% | 57% |
+| `yolo_only` | 0 of 4 | 0 of 3 | 25% | 43% | 43% | 57% |
 
-`both`, розмір × conf DINO:
+`both`, size × DINO conf:
 
-| розмір | DINO < 0.4 | DINO ≥ 0.4 |
+| size | DINO < 0.4 | DINO ≥ 0.4 |
 |---|---|---|
-| < 30 px | 0 з 13 | 2 з 271 (1%) |
-| 30–100 px | 4 з 37 (11%) | 1 з 257 (0.4%) |
-| ≥ 100 px | 12 з 23 (52%) | 1 з 51 (2%) |
+| < 30 px | 0 of 13 | 2 of 271 (1%) |
+| 30–100 px | 4 of 37 (11%) | 1 of 257 (0.4%) |
+| ≥ 100 px | 12 of 23 (52%) | 1 of 51 (2%) |
 
-Частина ефекту розміру — сцена: великі бокси здебільшого у val (передмістя з будинками).
+Part of the size effect is the scene: large boxes are mostly in val (suburbs with houses).
 
-**Пороги автоприйняття `both`.** Відомих помилок `both` — 43 (20 на val + eval, 23 з аудиту train). Найвищий conf серед них: DINO 0.53, YOLO 0.64.
+**Auto-accept thresholds for `both`.** There are 43 known `both` errors (20 in val + eval, 23 from the train audit). The highest conf among them: DINO 0.53, YOLO 0.64.
 
-| правило автоприйняття `both` | приймається автоматично (val + eval) | помилок серед прийнятих | у train переглянути |
+| `both` auto-accept rule | auto-accepted (val + eval) | errors among accepted | to review in train |
 |---|---|---|---|
-| DINO ≥ 0.4 | 89% | 4 з 579 (0.7%) | ~390 з 931 |
-| DINO ≥ 0.5 | 63% | 1 з 410 | ~630 з 931 |
-| DINO ≥ 0.55 або YOLO ≥ 0.65 | 53% | 0 (і 0 в аудиті train) | ~450 з 931 |
-| лише DINO ≥ 0.55 | 44% | 0 | ~700 з 931 |
+| DINO ≥ 0.4 | 89% | 4 of 579 (0.7%) | ~390 of 931 |
+| DINO ≥ 0.5 | 63% | 1 of 410 | ~630 of 931 |
+| DINO ≥ 0.55 or YOLO ≥ 0.65 | 53% | 0 (and 0 in the train audit) | ~450 of 931 |
+| DINO ≥ 0.55 only | 44% | 0 | ~700 of 931 |
 
-Від «DINO ≥ 0.4» до правила без помилок — ще 232 перегляди на val + eval заради 4 помилок, приблизно одна на 58 переглядів. «Нуль помилок» означає нуль серед відомих: пороги стоять одразу над найвищими знайденими значеннями, і на іншій сцені можлива помилка з DINO 0.56.
+Going from "DINO ≥ 0.4" to the zero-error rule costs another 232 reviews on val + eval for 4 errors, about one per 58 reviews. "Zero errors" means zero among the known ones: the thresholds sit just above the highest values found, and another scene may have an error at DINO 0.56.
 
-**Висновки для наступної розмітки:**
-- `both` переглядати лише з DINO < 0.4: це 11% `both`, і так знаходиться 16 з 20 помилок. Умова «≥ 30 px» зекономила б ще 13 переглядів (серед `both` < 30 px з DINO < 0.4 помилок 0 з 13), але для простоти її не додаємо.
-- Для train розумний компроміс — DINO ≥ 0.4, для eval-розмітки — повний перегляд.
-- Бокси однієї моделі переглядати завжди. Виняток: `dino_only` ≥ 100 px можна відкидати без перегляду (95% не авто; втрачається 5% таких авто).
-- Ми ж приймали всі `both` без перегляду. У train таких з DINO < 0.4 ще ~350 неперевірених (241 з них ≥ 100 px, здебільшого `train_D`), серед них очікується 75–140 не-авто.
+**Conclusions for future labeling:**
+- Review `both` only with DINO < 0.4: that is 11% of `both`, and it finds 16 of 20 errors. Adding "≥ 30 px" would save another 13 reviews (among `both` < 30 px with DINO < 0.4 there are 0 errors of 13), but we leave it out for simplicity.
+- For train, DINO ≥ 0.4 is a reasonable compromise; for eval labels, full review.
+- Always review single-model boxes. Exception: `dino_only` ≥ 100 px can be rejected without review (95% are not vehicles; 5% of such vehicles are lost).
+- We, however, accepted all `both` without review. In train there are still ~350 unreviewed ones with DINO < 0.4 (241 of them ≥ 100 px, mostly `train_D`), with 75–140 non-vehicles expected among them.
 
-Аудит train після навчання виявив помилки в розмітці, які через обмеження часу не були виправлені в наборі, використаному для навчання моделі. Це могло вплинути на отримані метрики. Тому першим наступним кроком має бути виправлення розмітки, повторне навчання моделі та перерахунок метрик.
+The post-training train audit found label errors that, for lack of time, were not fixed in the set used to train the model. This may have affected the metrics. So the first next step should be fixing the labels, retraining the model and recomputing the metrics.
 
-### Ідеї щодо пріоритезації перевірки й active learning
+### Ideas on review prioritization and active learning
 
-**Що використано зараз, без власної моделі:**
-- розбіжність двох моделей (`yolo_only` / `dino_only`) — це query-by-committee з двома членами;
-- аномалії відстані й форми;
-- невизначеність: conf біля порогу;
-- вищий пріоритет діапазону 200–400 м.
+**Used now, without our own model:**
+- disagreement between two models (`yolo_only` / `dino_only`) — query-by-committee with two members;
+- distance and shape anomalies;
+- uncertainty: conf near the threshold;
+- higher priority for the 200–400 m range.
 
-**Після першої малої моделі:**
-- крос-валідація по відео: вчимо на трьох train-відео, проганяємо на четвертому; бокси, де модель упевнено не згодна з розміткою (FP з високим conf, FN), ідуть у чергу першими;
-- ітерація «виправили → перевчили → знову найбільші розбіжності», доки нові правки майже не змінюють метрики на відкладеному відео.
+**After a first small model:**
+- cross-validation by video: train on three train videos, run on the fourth; boxes where the model confidently disagrees with the labels (high-conf FP, FN) go first in the queue;
+- iterate "fix → retrain → take the largest disagreements again" until new fixes barely change the metrics on the held-out video.
 
-**Після ущільнення кадрів:**
-- часова узгодженість: авто є на кадрах t−1 і t+1, але немає на t → ймовірний FN; бокс з'являється на одному кадрі й зникає → ймовірний FP;
-- трекінг псевдорозмітки (наприклад, ByteTrack): одне рішення на весь трек, а не на кожен кадр;
-- нові кадри вибирати не рівномірно, а там, де моделі найбільше розходяться або змінюється сцена.
+**After densifying frames:**
+- temporal consistency: a vehicle on frames t−1 and t+1 but not on t → likely FN; a box that appears on one frame and disappears → likely FP;
+- tracking of pseudo-labels (e.g. ByteTrack): one decision per track instead of per frame;
+- pick new frames not uniformly, but where the models disagree most or the scene changes.
 
-Усе це — лише на train (правило 1). Eval розмічається тими самими інструментами (YOLO + DINO + ручна перевірка), але без моделі, яку ми навчаємо.
+All of this is for train only (rule 1). Eval is labeled with the same tools (YOLO + DINO + manual review), but without the model we train.
 
-## 4. Навчання моделі (Training)
+## 4. Training
 
-### Кандидати
+### Candidates
 
-Було випробувано дві компактні архітектури на основі YOLO26, обидві без вихідного рівня P5: детекція лише на рівнях P3 + P4 (stride 8 і 16), бо P5 (stride 32) для авто в 10–60 px майже не потрібен. Основна ідея `slim` — рівномірно зменшити ширину мережі, щоб отримати легшу й потенційно швидшу модель. `trunc` натомість зберігає ранні шари YOLO26 з COCO-вагами, але використовує спрощену голову та neck.
+We tried two compact YOLO26-based architectures, both without the P5 output level: detection only on levels P3 + P4 (stride 8 and 16), because P5 (stride 32) is hardly needed for 10–60 px vehicles. The main idea of `slim` is to shrink the network width uniformly to get a lighter and potentially faster model. `trunc` instead keeps the early YOLO26 layers with COCO weights, but uses a simplified head and neck.
 
-| | `slim` ([yaml](models/vehdet_slim.yaml)) | `trunc` ([yaml](models/vehdet_trunc.yaml), обрано) |
+| | `slim` ([yaml](models/vehdet_slim.yaml)) | `trunc` ([yaml](models/vehdet_trunc.yaml), chosen) |
 |---|---|---|
-| Ідея | yolo26n, рівномірно звужений | yolo26n, обрізаний до P4 |
-| Що змінено відносно yolo26n | ширина 0.25 → 0.125 (вдвічі менше каналів), прибрано вихід P5 | шари 0–6 як у yolo26n, P5 прибрано повністю, легкий neck P4 → P3 → P4 |
-| Старт | з нуля | шари 0–6 з COCO (`yolo26n.pt`, 58% параметрів), решта з нуля |
-| **Параметри для борту** (після `fuse`) | **438 894** | **488 882** |
-| Параметри під час навчання | 467 908 | 534 324 |
-| GFLOPs (млрд операцій) на тайл 640 | 1.3 | 3.3 |
+| Idea | yolo26n scaled down uniformly | yolo26n truncated at P4 |
+| Changes vs yolo26n | width 0.25 → 0.125 (half the channels), P5 output removed | layers 0–6 as in yolo26n, P5 removed entirely, light neck P4 → P3 → P4 |
+| Start | from scratch | layers 0–6 from COCO (`yolo26n.pt`, 58% of parameters), the rest from scratch |
+| **Deployed parameters** (after `fuse`) | **438,894** | **488,882** |
+| Parameters during training | 467,908 | 534,324 |
+| GFLOPs per 640 tile | 1.3 | 3.3 |
 
-Обидві моделі вкладаються в обмеження за кількістю параметрів. Параметри для борту рахуються так, як ultralytics готує модель до експорту (`fuse`): гілка one2many, потрібна лише під час навчання, видаляється, а BatchNorm зливається зі згортками. Для порівняння: yolo26n з одним класом — 2.5M.
+Both models fit the parameter limit. Deployed parameters are counted the way ultralytics prepares a model for export (`fuse`): the one2many branch, needed only during training, is removed, and BatchNorm is folded into the convolutions. For comparison: one-class yolo26n has 2.5M.
 
-### Чому YOLO26, а не YOLO11
+### Why YOLO26 and not YOLO11
 
-- **Немає NMS на борту.** YOLO11 видає хмару боксів навколо кожного авто, і дублікати прибирає NMS (non-maximum suppression) — окремий код після мережі. Його треба реалізувати самому або вшити в граф при експорті, його час росте з кількістю боксів (щільна траса), він має власний поріг IoU, що може «з'їсти» одне з двох сусідніх авто, і часто не підтримується нейропроцесором плати (NPU), тож переїжджає на CPU. YOLO26 одразу видає один бокс на авто: після мережі лишається лише поріг conf.
-- **Менша голова.** `reg_max=1` (пряма регресія бокса замість DFL) стоїть за замовчуванням і прибирає третину параметрів голови, без обмеження на розмір бокса.
-- **Ціна — складніше навчання.** Під час навчання дві голови: one2many (до 10 передбачень на авто, багатий сигнал, вчиться швидко) і one2one (рівно одне передбачення, саме вона йде на борт). Вага loss лінійно переходить від one2many (0.8 → 0.1) до one2one (0.2 → 0.9) за графіком, прив'язаним до `epochs`. Тому кількість епох фіксується наперед, рання зупинка вимкнена (`patience=0`), а метрики на val у середині навчання занижені.
+- **No NMS on the board.** YOLO11 outputs a cloud of boxes around each vehicle, and duplicates are removed by NMS (non-maximum suppression) — separate code after the network. It has to be implemented by hand or baked into the graph at export; its runtime grows with the number of boxes (dense highway); it has its own IoU threshold that can "eat" one of two neighboring vehicles; and it is often not supported by the board's neural processor (NPU), so it falls back to the CPU. YOLO26 outputs one box per vehicle directly: after the network only the conf threshold remains.
+- **Smaller head.** `reg_max=1` (direct box regression instead of DFL) is the default and removes a third of the head's parameters, with no limit on box size.
+- **The cost is harder training.** During training there are two heads: one2many (up to 10 predictions per vehicle, rich signal, learns fast) and one2one (exactly one prediction, the one deployed). The loss weight shifts linearly from one2many (0.8 → 0.1) to one2one (0.2 → 0.9) on a schedule tied to `epochs`. So the number of epochs is fixed in advance, early stopping is off (`patience=0`), and val metrics mid-training are underestimated.
 
-### Чому мала архітектура, а не прунінг великої
+### Why a small architecture rather than pruning a large one
 
-Щоб влізти в 500k, з yolo26n (2.57M) треба прибрати ~80% параметрів. Експеримент з одного курсу з комп'ютерного зору (YOLO26s, донавчена на VisDrone; у нашому навчанні цей датасет не використовується) показує, що сильний прунінг програє малій архітектурі тієї ж вартості:
+To fit under 500k, about 80% of yolo26n's parameters (2.57M) would have to go. An experiment from a computer vision course (YOLO26s fine-tuned on VisDrone; this dataset is not used in our training) shows that heavy pruning loses to a small architecture of the same cost:
 
-| модель (з курсу) | параметри | GMACs | епох | mAP50-95 |
+| model (from the course) | parameters | GMACs | epochs | mAP50-95 |
 |---|---|---|---|---|
-| YOLO26s, база | 9.96M | 11.2 | 12 | 0.207 |
-| YOLO26s, −69% каналів (MACs як у yolo26n) | 2.82M | 3.0 | 50 донавчання | 0.097 (47% від бази) |
-| yolo26n з COCO-ваг, просто навчена | 2.54M | 2.9 | 60 | **0.166** |
+| YOLO26s, baseline | 9.96M | 11.2 | 12 | 0.207 |
+| YOLO26s, −69% channels (MACs as yolo26n) | 2.82M | 3.0 | 50 fine-tuning | 0.097 (47% of baseline) |
+| yolo26n from COCO weights, trained normally | 2.54M | 2.9 | 60 | **0.166** |
 
-mAP50-95 — середня точність, усереднена за порогами IoU 0.5–0.95; MACs — кількість операцій множення-додавання. Там же найчутливішими до прунінгу виявились шари високої роздільності (P2/P3), а найменш чутливим — P5. Тому `trunc` відкидає P5 і бере з COCO саме ранні шари.
+mAP50-95 is average precision averaged over IoU thresholds 0.5–0.95; MACs are multiply-accumulate operations. The same experiments showed that the high-resolution layers (P2/P3) are the most sensitive to pruning and P5 the least. That is why `trunc` drops P5 and takes exactly the early layers from COCO.
 
-### Налаштування навчання
+### Training settings
 
-- **Тайли 640 × 640 з повної роздільності**, перекриття 0.2. Бокс входить у тайл, якщо видно ≥ 40% його площі. 30% порожніх тайлів лишається як фон. Разом 1071 тайл train, 534 val.
-- **Розбиття по відео:** train = `train_A`, `train_C`, `train_D`; val = `train_B`.
-- **30 епох**, однакові налаштування для обох кандидатів.
-- **Аугментації** — онлайн, кожну епоху новий випадковий варіант:
-  - `flipud=0.5` — віддзеркалення згори донизу: при зйомці згори «верху» немає, тож орієнтація авто довільна;
-  - `scale=0.25` — випадковий масштаб 0.75–1.25 замість стандартних 0.5–1.5, щоб далекі авто 10 px не зменшувались до 5 px, менших за найдрібнішу клітинку детектора (8 px). Зворотний бік: збільшення теж обмежене, тож прикладів великих близьких авто майже не додалось (див. розділ 6, `eval_E`);
-  - **mosaic** (стандартне ultralytics): склейка 4 випадкових тайлів у сітку 2 × 2 для кожного прикладу (`mosaic=1.0`) — більше сцен і обрізаних краєм авто в одному прикладі; в останніх 10 епохах вимикається (`close_mosaic=10`), щоб модель доучилась на звичайних тайлах, як під час детекції. Обраний best.pt (епоха 16) — ще з mosaic.
-- **Час на CPU:** slim 1 год 55 хв, trunc 2 год 46 хв.
+- **640 × 640 tiles from full resolution**, 0.2 overlap. A box goes into a tile if ≥ 40% of its area is visible. 30% of empty tiles are kept as background. In total 1071 train tiles, 534 val.
+- **Split by video:** train = `train_A`, `train_C`, `train_D`; val = `train_B`.
+- **30 epochs**, the same settings for both candidates.
+- **Augmentations** — online, a new random variant every epoch:
+  - `flipud=0.5` — vertical flip: in top-down footage there is no "up", so vehicle orientation is arbitrary;
+  - `scale=0.25` — random scale 0.75–1.25 instead of the default 0.5–1.5, so distant 10 px vehicles do not shrink to 5 px, smaller than the detector's finest cell (8 px). The downside: zoom-in is limited too, so almost no examples of large, close vehicles were added (see section 6, `eval_E`);
+  - **mosaic** (ultralytics default): 4 random tiles stitched into a 2 × 2 grid for every sample (`mosaic=1.0`) — more scenes and more vehicles cut by the edge in one sample; switched off for the last 10 epochs (`close_mosaic=10`) so the model finishes on plain tiles, as at detection time. The chosen best.pt (epoch 16) was still trained with mosaic.
+- **CPU time:** slim 1 h 55 min, trunc 2 h 46 min.
 
-### Вибір на val
+### Selection on val
 
-Навчання проводилося протягом фіксованої кількості епох з однаковими налаштуваннями для обох кандидатів. Чекпоінт `best.pt` і поріг `conf = 0.35` обрано за максимальним F1 на val (`train_B`) у діапазоні 0–400 м. `slim` має меншу обчислювальну складність, однак навчання з нуля на трьох тренувальних сценах не забезпечило достатнього узагальнення: її метрики на val виявилися значно гіршими. Тому для подальшої оцінки обрано `trunc`, яка показала кращий результат завдяки використанню попередньо навчених ознак.
+Training ran for a fixed number of epochs with the same settings for both candidates. The `best.pt` checkpoint and the `conf = 0.35` threshold were chosen by maximum F1 on val (`train_B`) over 0–400 m. `slim` needs less compute, but training from scratch on three training scenes did not generalize well enough: its val metrics were much worse. So `trunc`, which did better thanks to pretrained features, was chosen for evaluation.
 
-Вибір іде за тими самими метриками задачі, що й на eval (розділ 5): детектор на повних кадрах `train_B` тайлами 640, 32 кадри, 450 авто.
+Selection uses the same task metrics as eval (section 5): the detector on full `train_B` frames in 640 tiles, 32 frames, 450 vehicles.
 
-На val-тайлах mAP50 `slim` (середня точність при IoU ≥ 0.5) ≈ 0.02 проти 0.22 у `trunc`.
+On val tiles, `slim` mAP50 (average precision at IoU ≥ 0.5) ≈ 0.02 vs 0.22 for `trunc`.
 
-| conf 0.35, val | detection rate 0–200 м | detection rate 200–400 м | precision 0–200 м | precision 200–400 м | макс. F1, 0–400 м |
+| conf 0.35, val | detection rate 0–200 m | detection rate 200–400 m | precision 0–200 m | precision 200–400 m | max F1, 0–400 m |
 |---|---|---|---|---|---|
 | `slim` | 0.01 | 0.00 | 0.02 | — | 0.06 |
 | **`trunc`** | **0.12** | **0.41** | **0.18** | **0.53** | **0.35** |
 
-`slim` не виправдала очікувань за якістю в цьому експерименті, але залишається перспективним напрямом: її менша обчислювальна складність може бути корисною для бортового застосування після покращення навчання або архітектури (див. Наступні кроки).
+`slim` did not meet expectations on quality in this experiment, but remains a promising direction: its lower compute may be useful on the board after better training or architecture changes (see What next).
 
-**Поріг conf = 0.35, чекпоінт best.pt (епоха 16).** Критерій — максимум F1 (гармонічне середнє detection rate і precision) по діапазонах 0–400 м разом, бо задача оцінює і detection rate, і precision без пріоритету однієї з них. Поріг обрано на остаточній розмітці val; до повторної перевірки val максимум був при 0.30 з майже тим самим F1. last.pt (епоха 30) має нижчий F1 (0.31).
+**Conf threshold = 0.35, checkpoint best.pt (epoch 16).** The criterion is maximum F1 (harmonic mean of detection rate and precision) over 0–400 m together, since the task values detection rate and precision with no priority of one over the other. The threshold was chosen on the final val labels; before the second val review the maximum was at 0.30 with almost the same F1. last.pt (epoch 30) has a lower F1 (0.31).
 
-<img src="docs/conf_sweep_val.png" alt="Вибір порогу conf на val: detection rate, precision, F1 і хибні бокси на кадр залежно від conf" width="560">
+<img src="docs/conf_sweep_val.png" alt="Choosing the conf threshold on val: detection rate, precision, F1 and false boxes per frame vs conf" width="560">
 
-## 5. Методика оцінювання (Eval setup)
+## 5. Eval setup
 
-- **Модель, поріг і чекпоінт зафіксовані на val**; на eval нічого не обирається (правило 1).
-- **Детектор іде по повних кадрах тайлами 640**, як на борту; дублікати з тайлів, що перекриваються, зливаються.
-- **Неоднозначні об'єкти — зони ігнорування** (розділ 2).
-- **Усе рахується окремо для кожного відео й діапазону**, з 95% довірчими інтервалами. Визначення — у docstring [vehdet/evaluate.py](vehdet/evaluate.py).
+- **Model, threshold and checkpoint are fixed on val**; nothing is chosen on eval (rule 1).
+- **The detector runs on full frames in 640 tiles**, as on the board; duplicates from overlapping tiles are merged.
+- **Ambiguous objects are ignore zones** (section 2).
+- **Everything is computed separately for each video and range**, with 95% confidence intervals. Definitions are in the docstring of [vehdet/evaluate.py](vehdet/evaluate.py).
 
-| метрика | як рахується |
+| metric | how it is computed |
 |---|---|
-| detection rate | знайдені авто / усі авто діапазону. Авто знайдено, якщо йому зіставлено бокс з IoU ≥ 0.3 (0.3, бо для боксів 10–30 px кілька пікселів зсуву різко знижують IoU). Пари авто–бокс один до одного, з максимальною сумою IoU на кадрі (угорський алгоритм), щоб у щільному потоці бокс не «забирав» сусіднє авто. Діапазон — за розміром розміченого авто. |
-| precision | влучні бокси (зіставлені з авто, як у detection rate) / усі бокси моделі діапазону. Діапазон — за розміром бокса моделі: хибне спрацювання потрапляє туди, де воно «виглядає» як авто на цій відстані. |
-| false alarms / min (FA/хв) | хибні спрацювання (FP, false positives — бокси без авто; кожен бокс на кожному кадрі) / (кадри × крок / 60), тобто за хвилину при запуску детектора раз на крок вибірки (у нас 3 с). |
-| time to first detection (TTFD) | розмічені авто зв'язуються в треки між кадрами: бокс продовжує трек, якщо його центр після поправки на рух камери (фазова кореляція кадрів) зсунувся не більше ніж на 1.5 розміру бокса, інакше починається новий трек. Для треку — час від першої появи до першої детекції; діапазон треку — при першій появі. Медіана й максимум по знайдених треках і кількість ніколи не знайдених. Точність = крок кадрів (3 с). |
+| detection rate | found vehicles / all vehicles in the range. A vehicle is found if a box is matched to it with IoU ≥ 0.3 (0.3 because for 10–30 px boxes a few pixels of shift lower IoU sharply). Vehicle–box pairs are one-to-one with the maximum total IoU per frame (Hungarian algorithm), so in dense traffic a box cannot "take" a neighboring vehicle. The range is set by the size of the labeled vehicle. |
+| precision | correct boxes (matched to a vehicle as in detection rate) / all model boxes in the range. The range is set by the size of the model box: a false positive lands where it "looks like" a vehicle at that distance. |
+| false alarms / min (FA/min) | false positives (FP — boxes with no vehicle; every box on every frame) / (frames × step / 60), i.e. per minute when the detector runs once per sampling step (3 s here). |
+| time to first detection (TTFD) | labeled vehicles are linked into tracks across frames: a box continues a track if its center, after correcting for camera motion (phase correlation between frames), moved by no more than 1.5 box sizes; otherwise a new track starts. Per track — time from first appearance to first detection; the track's range is taken at first appearance. Median and maximum over found tracks, plus the number never found. Resolution = frame step (3 s). |
 
-**Довірчі інтервали.**
-- Для detection rate і precision — інтервал Wilson. Він коректний і при малій кількості авто, і при частках біля 0 або 1, де звичайний «± 1.96 σ» виходить за [0, 1].
-- Для FA/хв — точний пуассонівський інтервал (метод Гарвуда, 1936: межі з квантилів χ²). Хибні спрацювання — це підрахунок подій, а їх буває мало (на `eval_F` — 1 і 5 хибних боксів), і нормальне наближення k ± 1.96·√k тоді дає від'ємну нижню межу; точний інтервал коректний за будь-якої кількості, навіть нульової.
+**Confidence intervals.**
+- For detection rate and precision — the Wilson interval. It is valid with few vehicles and with proportions near 0 or 1, where the plain "± 1.96 σ" goes outside [0, 1].
+- For FA/min — the exact Poisson interval (Garwood's method, 1936: bounds from χ² quantiles). False positives are a count of events, and there can be few of them (in `eval_F` — 1 and 5 false boxes); then the normal approximation k ± 1.96·√k gives a negative lower bound, while the exact interval is valid for any count, even zero.
 
-**Формула FA/хв завдання** (FP × 60 / N_кадрів) збігається з нашою при кроці 1 с (val). На eval крок 3 с, і за формулою завдання число втричі більше. Обидва варіанти записано в `runs/trunc/eval_metrics.csv` (колонка `fa_task_formula`).
+**The task's FA/min formula** (FP × 60 / N_frames) matches ours at a 1 s step (val). On eval the step is 3 s, and the task formula gives a value three times higher. Both are written to `runs/trunc/eval_metrics.csv` (column `fa_task_formula`).
 
-**TTFD у нашому вимірі ненадійний, хоча метрика важлива.** При кроці 3 с авто на трасі проїжджає ~80 м між кадрами, тобто зсувається на десятки своїх довжин, тож треки рвуться: половина — з одного кадру. Це перевірено в коді (непризначений бокс завжди починає новий трек) і візуально на 8 випадкових однокадрових треках: авто ще в кадрі, але зсунулося більше ніж на 10 своїх довжин. Для кадрів щосекунди не вистачило часу: псевдорозмітка Grounding DINO на CPU займає ~3 хв на кадр 4K, і кожен eval-кадр ще перевіряється вручну.
+**TTFD is unreliable in our measurement, although the metric matters.** At a 3 s step a vehicle on the highway travels ~80 m between frames, i.e. dozens of its own lengths, so tracks break: half are a single frame. This was checked in the code (an unmatched box always starts a new track) and visually on 8 random single-frame tracks: the vehicle is still in the frame but moved more than 10 of its lengths. There was no time for one-second frames: Grounding DINO pseudo-labeling on CPU takes ~3 min per 4K frame, and every eval frame is also reviewed by hand.
 
-## 6. Результати (Results)
+## 6. Results
 
-Модель `trunc`, best.pt, conf 0.35, повні кадри eval тайлами 640, один прохід. У дужках — 95% інтервали.
+Model `trunc`, best.pt, conf 0.35, full eval frames in 640 tiles, single pass. In brackets — 95% intervals.
 
-| відео | діапазон | авто | detection rate | precision | false alarms / min | авто знайдено хоч раз (треків) | TTFD медіана / макс |
+| video | range | vehicles | detection rate | precision | false alarms / min | vehicles found at least once (tracks) | TTFD median / max |
 |---|---|---|---|---|---|---|---|
-| `eval_E` | 0–200 м | 29 | 0.17 [0.08, 0.35] | 0.08 [0.04, 0.18] | 100 [75, 130] | 5 з 15 | 0 / 0 с |
-| `eval_E` | 200–400 м | 0 | — | 0 з 20 боксів | 36 [22, 56] | — | — |
-| `eval_F` | 0–200 м | 105 | 0.77 [0.68, 0.84] | 0.94 [0.87, 0.97] | 5.9 [1.9, 13.7] | 45 з 52 | 0 / 15 с |
-| `eval_F` | 200–400 м | 123 | 0.82 [0.74, 0.88] | 0.99 [0.95, 1.00] | 1.2 [0.0, 6.6] | 41 з 45 | 0 / 3 с |
+| `eval_E` | 0–200 m | 29 | 0.17 [0.08, 0.35] | 0.08 [0.04, 0.18] | 100 [75, 130] | 5 of 15 | 0 / 0 s |
+| `eval_E` | 200–400 m | 0 | — | 0 of 20 boxes | 36 [22, 56] | — | — |
+| `eval_F` | 0–200 m | 105 | 0.77 [0.68, 0.84] | 0.94 [0.87, 0.97] | 5.9 [1.9, 13.7] | 45 of 52 | 0 / 15 s |
+| `eval_F` | 200–400 m | 123 | 0.82 [0.74, 0.88] | 0.99 [0.95, 1.00] | 1.2 [0.0, 6.6] | 41 of 45 | 0 / 3 s |
 
-- **FA/хв за формулою завдання** (FP × 60 / N_кадрів): `eval_E` 300 / 109, `eval_F` 17.6 / 3.5 (0–200 / 200–400 м).
-- **mAP@0.5** (обидва діапазони разом): `eval_F` 0.73 (0–200 м 0.69, 200–400 м 0.69), `eval_E` 0.02; на val 0.25.
-- **Кадри з передбаченнями й розміткою** (зелений — знайдено, червоний — хибне спрацювання, жовтий — пропущене авто, сірий — зона ігнорування):
+- **FA/min by the task formula** (FP × 60 / N_frames): `eval_E` 300 / 109, `eval_F` 17.6 / 3.5 (0–200 / 200–400 m).
+- **mAP@0.5** (both ranges together): `eval_F` 0.73 (0–200 m 0.69, 200–400 m 0.69), `eval_E` 0.02; on val 0.25.
+- **Frames with predictions and ground truth** (green — found, red — false positive, yellow — missed vehicle, gray — ignore zone):
 
   [eval_E](docs/eval_frames_eval_E_0009.00s.jpg) · [eval_F](docs/eval_frames_eval_F_0015.00s.jpg)
 
-- **Відео детектора:** [docs/eval_detector.mp4](docs/eval_detector.mp4) — по 15 с кожного eval-кліпу, кожен 5-й кадр (6 fps), стиснуто до 1080 px для показу (детекція — на повному кадрі). Колір бокса — діапазон відстані за його розміром. Варіант з двома проходами (експеримент нижче): [docs/eval_detector_twopass.mp4](docs/eval_detector_twopass.mp4).
+- **Detector video:** [docs/eval_detector.mp4](docs/eval_detector.mp4) — 15 s of each eval clip, every 5th frame (6 fps), downscaled to 1080 px for viewing (detection runs on the full frame). Box color is the distance range by box size. The two-pass version (experiment below): [docs/eval_detector_twopass.mp4](docs/eval_detector_twopass.mp4).
 
-### Аналіз
+### Analysis
 
-**Траса (`eval_F`) — добре в обох діапазонах:** знаходиться 77–82% авто майже без хибних спрацювань. Сцена близька до train (`train_C`, `train_D`: дороги під кутом згори).
+**Highway (`eval_F`) — good in both ranges:** 77–82% of vehicles are found with almost no false positives. The scene is close to train (`train_C`, `train_D`: roads seen at an angle from above).
 
-**`eval_E` — провал через масштаб.** Зйомка прямо згори з 30–40 м: 72% авто більші за 300 px, а в train таких 3%, у val — жодного, тож вибір на val цього не бачив. Справа не в розрізанні тайлами: з авто, що цілком лежать в одному тайлі, знайдено 4 з 16. Без P5 і без таких прикладів модель бачить велике авто шматками: 26 з 83 хибних боксів лежать усередині справжнього авто. Решта хибних — стовпи, знаки, люки, «лежачі поліцейські» яскравої вулиці, якої немає в train.
+**`eval_E` — a failure due to scale.** Shot straight down from 30–40 m: 72% of vehicles are larger than 300 px, vs 3% in train and none in val, so selection on val could not see this. It is not about cutting into tiles: of the vehicles lying entirely within one tile, 4 of 16 were found. Without P5 and without such examples, the model sees a large vehicle in pieces: 26 of the 83 false boxes lie inside a real vehicle. The other false boxes are poles, signs, manhole covers and speed bumps on a bright street unlike anything in train.
 
-| розмір авто в кадрі, % боксів | < 50 px | 50–100 | 100–200 | 200–300 | > 300 px |
+| vehicle size in frame, % of boxes | < 50 px | 50–100 | 100–200 | 200–300 | > 300 px |
 |---|---|---|---|---|---|
 | train (`A`, `C`, `D`) | 43 | 23 | 24 | 6 | 3 |
 | val (`B`) | 72 | 24 | 4 | 0 | 0 |
 | `eval_E` | 0 | 0 | 7 | 21 | 72 |
 | `eval_F` | 81 | 11 | 5 | 2 | 2 |
 
-**Хибні бокси на val — прямокутні об'єкти** (вікна, білборди, вивіски, контейнери), а на відео `eval_E` видно й дорожні знаки. Це привело до аудиту train-розмітки (розділ 3): частину таких об'єктів ми самі навчили моделі як авто.
+**False boxes on val are rectangular objects** (windows, billboards, signs, containers), and the `eval_E` video also shows road signs. This led to the train label audit (section 3): we had taught the model some of these objects as vehicles ourselves.
 
-**Експеримент після eval — два проходи.** Це не основний результат, бо ідея виникла з розбору помилок на eval:
-- Ще один прохід тим самим детектором по кадру, зменшеному вдвічі: +8 тайлів до 32, ≈ +25% обчислень.
-- З другого проходу беруться лише бокси ≥ 200 px, а шматки першого проходу всередині них прибираються (`evaluate.combine_passes`); conf той самий.
-- Параметри зафіксовано наперед і перевірено на val, без eval. На val авто > 200 px немає, тож перевірялось лише, що дрібні й далекі не постраждали: F1 0.348 → 0.343.
-- Один прогін на eval:
-  - `eval_E` 0–200 м: detection rate 0.17 → **0.72** [0.54, 0.85], precision 0.08 → 0.34;
-  - `eval_F` 0–200 м: 0.77 → **0.87**, precision 0.94 → 0.99;
-  - 200–400 м без змін (`runs/trunc/eval_metrics_twopass.csv`).
+**Post-eval experiment — two passes.** This is not the main result, because the idea came from analyzing eval errors:
+- One more pass of the same detector over the frame downscaled by half: +8 tiles to the 32, ≈ +25% compute.
+- From the second pass only boxes ≥ 200 px are taken, and first-pass pieces inside them are removed (`evaluate.combine_passes`); same conf.
+- Parameters were fixed in advance and checked on val, without eval. Val has no vehicles > 200 px, so the check was only that small and distant vehicles are not hurt: F1 0.348 → 0.343.
+- One run on eval:
+  - `eval_E` 0–200 m: detection rate 0.17 → **0.72** [0.54, 0.85], precision 0.08 → 0.34;
+  - `eval_F` 0–200 m: 0.77 → **0.87**, precision 0.94 → 0.99;
+  - 200–400 m unchanged (`runs/trunc/eval_metrics_twopass.csv`).
 
-**Val слабший за `eval_F`.** На val (`train_B`, передмістя під кутом) detection rate 0.12 / 0.41: різниця між сценами більша, ніж між діапазонами. Метрики описують ці конкретні сцени, а не якість загалом.
+**Val is weaker than `eval_F`.** On val (`train_B`, suburbs at an angle) detection rate is 0.12 / 0.41: the difference between scenes is larger than between ranges. The metrics describe these specific scenes, not quality in general.
 
-**TTFD.** Знайдені треки здебільшого знаходяться на першому ж кадрі (медіана 0 с при кроці 3 с), найдовше чекання — 15 с. Але треки часто рвуться (розділ 5), тож TTFD, найімовірніше, занижений, а кількість треків завищена.
+**TTFD.** Found tracks are mostly found on the very first frame (median 0 s at a 3 s step); the longest wait is 15 s. But tracks often break (section 5), so TTFD is most likely underestimated and the track count overestimated.
 
-**Перший прогін** (`runs/trunc/eval_metrics_run1.csv`) рахувався до виправлення 11 дефектів розмітки `eval_E` / `eval_F`, знайдених при розборі помилок: авто, розрізані межею тайла DINO, смужка 1 px, щит, два будинки. Модель і поріг не змінювались. `eval_F` майже не змінився, а в `eval_E` 0–200 м detection rate впав з 0.22 до 0.17: раніше шматки авто в розмітці збігались зі шматками в передбаченнях.
+**The first run** (`runs/trunc/eval_metrics_run1.csv`) was computed before fixing 11 label defects in `eval_E` / `eval_F` found during error analysis: vehicles cut by a DINO tile border, a 1 px strip, a billboard, two houses. The model and threshold did not change. `eval_F` barely changed, while `eval_E` 0–200 m detection rate dropped from 0.22 to 0.17: earlier, vehicle pieces in the labels matched vehicle pieces in the predictions.
 
-## 7. Наступні кроки (What next)
+## 7. What next
 
-- **Перенавчити на виправленій розмітці.** Експортувати рішення аудиту (−147 не-авто), переглянути ~350 train-боксів `both` з conf DINO < 0.4, перенавчити `trunc` з тими самими налаштуваннями, заново обрати поріг на val і один раз виміряти eval. Плюс hard negative mining: замість випадкових фонових тайлів — тайли з хибними боксами моделі на train (знаки, вікна, бордюри).
-- **Перемикати val-відео (leave-one-video-out).** Зараз вибір залежить від однієї сцени (`train_B`). Чотири навчання з різним відкладеним відео покажуть, чи стабільні вибір моделі, епох і порогу. На CPU ~16–20 год, на GPU ~1 год.
-- **Підтвердити два проходи чесно:** додати близьку сцену згори в train/val, підібрати масштаб і поріг розміру на val і перевірити на новому eval-кліпі. Альтернатива чи доповнення — повернути легкий P5.
-- **Аугментація масштабу лише на збільшення** (напр. 1.0–2.0 замість симетричних 0.75–1.25; в ultralytics потрібна власна аугментація), щоб модель бачила великі авто, не зменшуючи дрібні. Порівняти зі `scale=0.5` на val. Виграш очікується на близьких сценах, ризик — на далеких.
-- **Більше eval-сцен.** Діапазон 200–400 м представляє одне відео (`eval_F`), 0–200 м — дві дуже різні сцени; eval описує їх, а не загальну якість. Для надійної оцінки — 5–10 кліпів на діапазон, а для надійного TTFD — розмічені кадри щосекунди.
-- **Slim без гілки P5 на більших даних.** У `slim` лишилась гілка P5 у backbone — 57% його параметрів, хоча дрібним авто вона майже не потрібна. Без неї, з параметрами в P2–P4, на більшій кількості сцен і з сильнішими аугментаціями. Slim відкинуто для поточних даних, а не як підхід: він у 2.5 раза дешевший за `trunc`, що важливо для борту.
-- **Backbone з ImageNet-вагами** — окремий кандидат поряд зі slim без P5 (завдання дозволяє загальні ваги ImageNet; на малих даних перенесені ваги часто допомагають). Легкі backbone з timm лише до stride 16 (рівні P3 + P4, як у `trunc`): MobileNetV3-small ×0.5 — 272k параметрів, LCNet ×0.5 — 271k, MobileNetV4-conv-small ×0.5 — 341k, MobileNetV3-small ×0.75 — 573k (уже забагато). З neck і головою YOLO26 (~150–200k) варіанти ×0.5 вміщаються в 500k. Потрібна обгортка backbone timm як модуля ultralytics або власний trainer.
-- **Пошук пропущених авто в train-розмітці** (зараз додано 0): кадр з сіткою вже є у віджеті, бракує часу на перегляд.
-- **Легкий структурний прунінг** — якщо знадобиться запас за параметрами чи швидкістю на борту. В експериментах того ж курсу (на VisDrone) −30% каналів зі збереженими P2/P3 дали майже без втрат (99% mAP після 12 епох донавчання). Потрібні Torch-Pruning, заміна `chunk` у C3k2 і trainer, що не відбудовує модель з yaml.
+- **Retrain on the corrected labels.** Export the audit decisions (−147 non-vehicles), review ~350 train `both` boxes with DINO conf < 0.4, retrain `trunc` with the same settings, choose the threshold on val again and measure eval once. Plus hard negative mining: instead of random background tiles, tiles with the model's false boxes on train (signs, windows, curbs).
+- **Rotate the val video (leave-one-video-out).** Selection now depends on one scene (`train_B`). Four trainings with a different held-out video will show whether the choice of model, epochs and threshold is stable. ~16–20 h on CPU, ~1 h on GPU.
+- **Confirm two passes properly:** add a close top-down scene to train/val, choose the scale and size threshold on val, and check on a new eval clip. An alternative or complement is bringing back a light P5.
+- **Zoom-in-only scale augmentation** (e.g. 1.0–2.0 instead of the symmetric 0.75–1.25; needs a custom augmentation in ultralytics), so the model sees large vehicles without shrinking small ones. Compare with `scale=0.5` on val. Gains are expected on close scenes, risks on distant ones.
+- **More eval scenes.** The 200–400 m range is represented by one video (`eval_F`), 0–200 m by two very different scenes; eval describes them, not quality in general. For a reliable estimate — 5–10 clips per range, and for reliable TTFD — labeled frames every second.
+- **Slim without the P5 branch on more data.** `slim` still has a P5 branch in the backbone — 57% of its parameters, though small vehicles hardly need it. Without it, with the parameters moved to P2–P4, on more scenes and with stronger augmentations. Slim was rejected for the current data, not as an approach: it is 2.5 times cheaper than `trunc`, which matters on the board.
+- **Backbone with ImageNet weights** — a separate candidate alongside slim without P5 (the task allows general ImageNet weights; on small data transferred weights often help). Light timm backbones up to stride 16 only (levels P3 + P4, as in `trunc`): MobileNetV3-small ×0.5 — 272k parameters, LCNet ×0.5 — 271k, MobileNetV4-conv-small ×0.5 — 341k, MobileNetV3-small ×0.75 — 573k (already too many). With the YOLO26 neck and head (~150–200k), the ×0.5 variants fit under 500k. Requires wrapping the timm backbone as an ultralytics module or a custom trainer.
+- **Search for missed vehicles in the train labels** (0 added so far): the grid view is already in the widget; there was no time to go through it.
+- **Light structured pruning** — if more headroom in parameters or speed on the board is needed. In the same course's experiments (on VisDrone), −30% channels with P2/P3 kept gave almost no loss (99% of mAP after 12 epochs of fine-tuning). Requires Torch-Pruning, replacing `chunk` in C3k2, and a trainer that does not rebuild the model from yaml.
 
-## 8. Свідомо не робили
+## 8. What we decided not to do
 
-- **Дистиляцію** (учитель — більша модель, донавчена на наших даних). У тому ж курсі yolo26n з учителем yolo26s чи yolo26m не виграла у звичайного навчання: mAP50-95 0.129 проти 0.136 за 12 епох (3 запуски) і 0.160–0.165 проти 0.166 за 60 епох.
-- **Згладжування детекцій трекером.** Трекер зв'язує бокси сусідніх кадрів і відсіює одиночні спрацювання та «дотягує» пропуски — на борту це зменшує хибні спрацювання. Але ми міряємо сам детектор: трекер покращив би цифри й сховав би слабкість моделі. До того ж на кроці eval 3 с треки однаково рвуться, тож підібрати й чесно оцінити згладжування неможливо.
-- **Частіші кадри eval** — бо кожен eval-кадр перевіряється вручну повністю, а псевдорозмітка DINO на CPU займає ~3 хв на кадр 4K. Ціна — точність TTFD 3 с і рвані треки.
-- **Перенавчання на виправленій розмітці.** Нову модель довелося б заново обирати на val і знову міряти на eval. Це перший пункт What next.
-- **Ручну розмітку з нуля.** Правило 2: розмітка починається з виходу моделей, людина лише виправляє.
-- **Жодного вибору на eval.** Тому два проходи — лише позначений експеримент, а не основний результат.
+- **Distillation** (teacher — a larger model fine-tuned on our data). In the same course, yolo26n with a yolo26s or yolo26m teacher did not beat normal training: mAP50-95 0.129 vs 0.136 at 12 epochs (3 runs) and 0.160–0.165 vs 0.166 at 60 epochs.
+- **Smoothing detections with a tracker.** A tracker links boxes across neighboring frames, filters out one-off detections and fills in gaps — on the board this reduces false positives. But we measure the detector itself: a tracker would improve the numbers and hide the model's weaknesses. Also, at the 3 s eval step tracks break anyway, so smoothing cannot be tuned or evaluated honestly.
+- **Denser eval frames** — because every eval frame is fully reviewed by hand, and DINO pseudo-labeling on CPU takes ~3 min per 4K frame. The cost is 3 s TTFD resolution and broken tracks.
+- **Retraining on the corrected labels.** The new model would have to be selected on val again and measured on eval again. It is the first item in What next.
+- **Manual labeling from scratch.** Rule 2: labeling starts from model output; a human only corrects it.
+- **Any choice on eval.** That is why two passes are only a labeled experiment, not the main result.
 
-## 9. Використання AI
+## 9. Use of AI
 
-Код пакета й скриптів, аналіз помилок і чернетки тексту зроблено разом з Claude (Anthropic) у VS Code. Постановка, рішення щодо розмітки й моделі та перевірка кожного бокса — мої.
+The package and script code, the error analysis and text drafts were done together with Claude (Anthropic) in VS Code. The problem framing, the labeling and model decisions, and the check of every box are mine.
 
-## 10. Де що лежить
+## 10. Where things are
 
-| що | де |
+| what | where |
 |---|---|
-| Усі кроки з виводом | [vehicle_det.ipynb](vehicle_det.ipynb): 1–2 відео й кадри, 3–6 псевдорозмітка й відстань, 7 перевірка розмітки, 8 детектор і вибір на val, 9 eval |
-| Код | [vehdet/](vehdet/) (пайплайн), [scripts/](scripts/) (довгі кроки з терміналу) |
-| Конфіги моделей | [models/vehdet_slim.yaml](models/vehdet_slim.yaml), [models/vehdet_trunc.yaml](models/vehdet_trunc.yaml), стартові ваги `trunc` — `models/vehdet_trunc_init.pt` |
-| Ваги обраної моделі | `runs/trunc/weights/best.pt` |
-| Перевірена розмітка | `data/labels/` (train + val), `data/labels_eval/` (eval) |
-| Сирі бокси псевдорозмітки | `data/pseudo/`, `data/pseudo_eval/` |
-| Рішення перевірки | `data/review/boxes/decisions.json`, `data/review/eval/decisions.json`, `manual_eval.json`, `ignore_eval.json` |
-| Метрики й передбачення | `runs/trunc/eval_metrics.csv`, `eval_metrics_twopass.csv`, `eval_metrics_run1.csv`, `eval_preds.csv`, `val_preds.csv` |
-| Вибір порогу | `docs/conf_sweep_val.csv`, `docs/conf_sweep_val.png` |
-| Кадри й відео eval | `docs/eval_frames_*.jpg`, `docs/eval_detector*.mp4` |
-| Логи запусків | `logs/` |
+| Every step with output | [vehicle_det.ipynb](vehicle_det.ipynb): 1–2 videos and frames, 3–6 pseudo-labels and distance, 7 label review, 8 detector and selection on val, 9 eval |
+| Code | [vehdet/](vehdet/) (pipeline), [scripts/](scripts/) (long steps from the terminal) |
+| Model configs | [models/vehdet_slim.yaml](models/vehdet_slim.yaml), [models/vehdet_trunc.yaml](models/vehdet_trunc.yaml), `trunc` starting weights — `models/vehdet_trunc_init.pt` |
+| Weights of the chosen model | `runs/trunc/weights/best.pt` |
+| Reviewed labels | `data/labels/` (train + val), `data/labels_eval/` (eval) |
+| Raw pseudo-label boxes | `data/pseudo/`, `data/pseudo_eval/` |
+| Review decisions | `data/review/boxes/decisions.json`, `data/review/eval/decisions.json`, `manual_eval.json`, `ignore_eval.json` |
+| Metrics and predictions | `runs/trunc/eval_metrics.csv`, `eval_metrics_twopass.csv`, `eval_metrics_run1.csv`, `eval_preds.csv`, `val_preds.csv` |
+| Threshold selection | `docs/conf_sweep_val.csv`, `docs/conf_sweep_val.png` |
+| Eval frames and video | `docs/eval_frames_*.jpg`, `docs/eval_detector*.mp4` |
+| Run logs | `logs/` |

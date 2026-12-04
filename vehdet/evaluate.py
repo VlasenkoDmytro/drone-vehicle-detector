@@ -440,15 +440,28 @@ def pooled_sweep(preds, gt, frames, confs, iou=0.3, bands=("0-200", "200-400")):
     return pd.DataFrame(rows)
 
 
-def plot_conf_sweep(sweep, chosen, out_png, title="Поріг conf на val"):
+PLOT_TEXT = {
+    "en": dict(title="Conf threshold on val", recall="detection rate", precision="precision",
+               xlabel="conf threshold", chosen="chosen", left="ranges 0–400 m together",
+               right="false boxes per frame"),
+    "uk": dict(title="Поріг conf на val", recall="detection rate", precision="precision",
+               xlabel="поріг conf", chosen="обрано", left="діапазони 0–400 м разом",
+               right="хибних боксів на кадр"),
+}
+
+
+def plot_conf_sweep(sweep, chosen, out_png, title=None, lang="en"):
     """Два графіки поруч зі спільною віссю conf: частки (0-1) і хибні бокси на кадр.
-    Різні шкали — різні панелі, без другої осі y. Обраний поріг — вертикальна лінія."""
+    Різні шкали — різні панелі, без другої осі y. Обраний поріг — вертикальна лінія.
+    lang: "en" або "uk" — мова підписів (PLOT_TEXT)."""
+    t = PLOT_TEXT[lang]
+    title = title or t["title"]
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
     ink, ink2, grid = "#191919", "#666666", "#e6e6e6"
-    series = [("recall", "знайдено", "#257de0"), ("precision", "точність", "#f47230"),
+    series = [("recall", t["recall"], "#257de0"), ("precision", t["precision"], "#f47230"),
               ("f1", "F1", "#00b894")]                       # еталонна палітра, слоти 1-3
     fig, (a1, a2) = plt.subplots(1, 2, figsize=(7, 2.5), gridspec_kw={"width_ratios": [1.6, 1]})
     for ax in (a1, a2):
@@ -460,7 +473,7 @@ def plot_conf_sweep(sweep, chosen, out_png, title="Поріг conf на val"):
         for s in ("left", "bottom"):
             ax.spines[s].set_color(ink2)
         ax.tick_params(colors=ink2, labelsize=9)
-        ax.set_xlabel("поріг conf", color=ink2, fontsize=9)
+        ax.set_xlabel(t["xlabel"], color=ink2, fontsize=9)
     x = sweep.conf
     last = sweep.iloc[-1]
     for col, label, color in series:
@@ -469,12 +482,12 @@ def plot_conf_sweep(sweep, chosen, out_png, title="Поріг conf на val"):
         a1.text(last.conf + 0.008, last[col], label, color=ink, fontsize=9, va="center")
     row = sweep.loc[(sweep.conf - chosen).abs().idxmin()]
     a1.scatter([chosen], [row.f1], s=40, color="#00b894", edgecolor="white", lw=2, zorder=4)
-    a1.annotate(f"обрано {chosen:.2f}, F1 {row.f1:.3f}", (chosen, row.f1),
+    a1.annotate(f"{t['chosen']} {chosen:.2f}, F1 {row.f1:.3f}", (chosen, row.f1),
                 xytext=(chosen + 0.01, 0.05), textcoords="data", fontsize=9, color=ink,
                 arrowprops=dict(arrowstyle="-", color=ink2, lw=0.8))
     a1.set_ylim(0, 1)
     a1.set_xlim(x.min(), x.max() + 0.07)
-    a1.set_title("смуги 0–400 м разом", color=ink, fontsize=10, loc="left")
+    a1.set_title(t["left"], color=ink, fontsize=10, loc="left")
     a1.legend(frameon=False, fontsize=9, loc="upper left", labelcolor=ink)
 
     a2.plot(x, sweep.fp_per_frame, color="#257de0", lw=2, zorder=3)
@@ -482,7 +495,7 @@ def plot_conf_sweep(sweep, chosen, out_png, title="Поріг conf на val"):
     a2.annotate(f"{row.fp_per_frame:.1f}", (chosen, row.fp_per_frame), xytext=(8, 6),
                 textcoords="offset points", fontsize=9, color=ink)
     a2.set_ylim(0, None)
-    a2.set_title("хибних боксів на кадр", color=ink, fontsize=10, loc="left")
+    a2.set_title(t["right"], color=ink, fontsize=10, loc="left")
     fig.suptitle(title, color=ink, fontsize=11, x=0.01, ha="left")
     fig.tight_layout()
     Path(out_png).parent.mkdir(parents=True, exist_ok=True)
