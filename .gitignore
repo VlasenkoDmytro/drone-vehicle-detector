@@ -43,3 +43,4 @@ __pycache__/
 .ipynb_checkpoints/
 .vscode/
 *.part
+README.before_rewrite.md

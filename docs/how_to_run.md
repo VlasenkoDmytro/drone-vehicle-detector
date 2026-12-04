@@ -42,4 +42,4 @@ python scripts/train.py --models trunc --epochs 30   # тайли з data/labels
 2. Ноутбук [vehicle_det.ipynb](../vehicle_det.ipynb), розділ 7: віджет перевірки читає `data/review/boxes/decisions.json`, тож наші рішення відтворюються без кліків; 7.4 експортує `data/labels`.
 3. `python scripts/pseudo_label.py --eval`, далі розділ 9 ноутбука (9.3–9.4 — перевірка й експорт eval, 9.5 — метрики).
 
-Структура файлів і розділи ноутбука описані в Додатку в кінці ноутбука.
+Розділи ноутбука й файли результатів описані у звіті [REPORT.md](../REPORT.md), розділ 10.
