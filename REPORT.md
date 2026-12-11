@@ -146,11 +146,11 @@ In train + val, 1511 boxes were removed (32%): 1410 of them DINO-only, 12 `both`
 
 ### Train audit after training
 
-Error analysis on val showed that some false detections are rectangular objects: windows, billboards, signs and containers. So we additionally checked whether such objects had been wrongly included in the training labels. The audit found such cases in the training data, among others red curb stripes, road signs on grass and traffic cones.
+Error analysis on val showed that some false detections are rectangular objects: windows, billboards, signs and containers. So we additionally checked whether such objects had been wrongly included in the training labels. The audit found such cases in the training data, among others red curb stripes, road signs against grass and traffic cones.
 
 In `train_A`, `train_C`, `train_D` we reviewed accepted boxes whose 5 most similar crops (kNN, train only) are mostly "not a vehicle" (vehicle share < 0.3). This was done in two rounds (notebook, 7.3c and 7.3d): 105 boxes, then another 149.
 
-**Result: 254 reviewed, 147 not vehicles** (5% of these videos' labels): `both` 23 of 62, `dino_only` 114 of 170, `yolo_only` 10 of 22. Examples: red curb stripes in `train_D` (`both`, accepted without review), road signs on grass in `train_A`, traffic cones in `train_C`. 124 of them are `dino_only` / `yolo_only` accepted during the first review: a human looking at single crops also misses non-vehicles.
+**Result: 254 reviewed, 147 not vehicles** (5% of these videos' labels): `both` 23 of 62, `dino_only` 114 of 170, `yolo_only` 10 of 22. Examples: red curb stripes in `train_D` (`both`, accepted without review), road signs against grass in `train_A`, traffic cones in `train_C`. 124 of them are `dino_only` / `yolo_only` accepted during the first review: a human looking at single crops also misses non-vehicles.
 
 This showed that agreement between two models does not guarantee correct labels: both can fail on the same kinds of objects. Some errors also survived the first manual review of single crops. Importantly, the audit was done after training: the fixes were not applied to `data/labels` and did not affect the training results. The audit decisions are stored separately in `decisions.json` (key `susp_reviewed`).
 

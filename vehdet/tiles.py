@@ -26,11 +26,14 @@ def read_yolo_txt(path, W, H):
 
 def build_tiles(labels_dir="data/labels", frames_dir="data/frames", out_dir="data/tiles",
                 val_videos=("train_B",), tile=640, overlap=0.2, min_vis=0.4, neg_keep=0.3,
-                seed=0):
+                seed=0, ignore=None, grey=114):
     """Перебудовує out_dir: images/{train,val}, labels/{train,val}, vehicle.yaml.
 
     min_vis:  бокс потрапляє в тайл, якщо в ньому видно >= цієї частки площі бокса
     neg_keep: частка порожніх тайлів, які лишаємо (фон, щоб модель вчилась не бачити зайвого)
+    ignore:   {кадр: [[x1, y1, x2, y2], ...]} — сірі зони (сумнівне): замальовуються кольором grey
+              (як заповнення letterbox у YOLO), мітки, що на >= 50 % лежать у зоні, прибираються.
+              Модель на них не вчиться ні як на авто, ні як на фоні. None — без зон.
     Повертає (шлях до vehicle.yaml, таблиця боксів у тайлах зі смугами)."""
     out_dir = Path(out_dir)
     if out_dir.exists():
@@ -43,6 +46,16 @@ def build_tiles(labels_dir="data/labels", frames_dir="data/frames", out_dir="dat
         img = cv2.imread(str(Path(frames_dir) / video / f"{frame}.jpg"))
         H, W = img.shape[:2]
         boxes = read_yolo_txt(txt, W, H)
+        zones = np.array((ignore or {}).get(frame, []), dtype=float).reshape(-1, 4)
+        if len(zones):
+            for x1, y1, x2, y2 in zones.round().astype(int):
+                img[max(y1, 0):max(y2, 0), max(x1, 0):max(x2, 0)] = grey
+            iw = (np.minimum(boxes[:, None, 2], zones[None, :, 2])
+                  - np.maximum(boxes[:, None, 0], zones[None, :, 0])).clip(0)
+            ih = (np.minimum(boxes[:, None, 3], zones[None, :, 3])
+                  - np.maximum(boxes[:, None, 1], zones[None, :, 1])).clip(0)
+            own = ((boxes[:, 2] - boxes[:, 0]) * (boxes[:, 3] - boxes[:, 1])).clip(1e-6)
+            boxes = boxes[(iw * ih / own[:, None]).max(1, initial=0) < 0.5]
         areas = (boxes[:, 2] - boxes[:, 0]) * (boxes[:, 3] - boxes[:, 1])
 
         for x0, y0 in tile_grid(W, H, tile, overlap):

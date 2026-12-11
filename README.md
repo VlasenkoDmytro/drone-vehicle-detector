@@ -2,6 +2,8 @@
 
 **English** · [Українська](README.uk.md)
 
+> **Version 2, work in progress.** This branch holds version 2: automatic labeling with a teacher → student scheme, without manual labeling (notes, in Ukrainian: [docs/experiments/track_assisted_labeling.uk.md](docs/experiments/track_assisted_labeling.uk.md)). It is still changing, so this README and the report have not been updated yet and describe version 1. **Please review version 1** — tag [`submission-v1`](https://github.com/VlasenkoDmytro/drone-vehicle-detector/tree/submission-v1).
+
 A vehicle detector (one class, `vehicle`, < 500k parameters) for drone video, with metrics reported separately for the 0–200 m and 200–400 m distance ranges. Every step is in the notebook [vehicle_det.ipynb](vehicle_det.ipynb); the code is in the [vehdet/](vehdet/) package. A detailed description of all steps, tables and reasoning is in the report [REPORT.md](REPORT.md); how to run it is in [docs/how_to_run.md](docs/how_to_run.md).
 
 **In the repo:** weights — [runs/trunc/weights/best.pt](runs/trunc/weights/best.pt); eval frames with predictions and ground truth — [eval_E](docs/eval_frames_eval_E_0009.00s.jpg), [eval_F](docs/eval_frames_eval_F_0015.00s.jpg); detector video — [docs/eval_detector.mp4](docs/eval_detector.mp4) (15 s of each eval clip, every 5th frame, downscaled to 1080 px; detection runs on the full frame).
@@ -34,7 +36,7 @@ Both pseudo-labeling models struggled with large vehicles shot almost from above
 
 **Label edits.** Train + val: of 4787 candidates, 1511 were removed (32%; 1410 were DINO-only, 214 were rejected by the kNN hint without review); 0 added or fixed → 3276 vehicles. Eval: of 934, 273 removed, 4 added, 8 fixed → 665. Vehicles missed by both models were not searched for in train, so small and distant vehicles may be undercounted.
 
-**Train audit after training.** Error analysis on val showed that some false detections are rectangular objects: windows, billboards, signs and containers. So we checked whether such objects had made it into the training labels. The audit found them: red curb stripes, road signs on grass and traffic cones, among others.
+**Train audit after training.** Error analysis on val showed that some false detections are rectangular objects: windows, billboards, signs and containers. So we checked whether such objects had made it into the training labels. The audit found them: red curb stripes, road signs against grass and traffic cones, among others.
 
 This showed that agreement between two models does not guarantee correct labels: both can fail on the same kinds of objects. Some errors also survived the first manual review of single crops. The audit was done after training: the model was trained on the labels before these fixes.
 
