@@ -7,12 +7,14 @@
      з 95% інтервалами -> runs/<модель>/eval_metrics.csv; плюс mAP@0.5 по смугах і разом
   4. з --twopass: також експеримент 9.6 (другий прохід на кадрі x0.5, бокси >= 200 px)
 
-Модель і поріг не обираються тут: trunc і conf 0.35 зафіксовано на val (train_B), див. README.
+Модель і поріг не обираються тут, їх зафіксовано на val (train_B): версія 1 — trunc, conf 0.35
+(за замовчуванням), версія 2 — --model v2 --conf 0.45 (README).
 --split val перераховує той самий вибір на val (потрібні кадри train з кроком 1 с:
 python scripts/pseudo_label.py --interval 1 --steps frames).
 
 Приклад (після python scripts/download_videos.py eval_E eval_F):
   python scripts/evaluate.py
+  python scripts/evaluate.py --model v2 --conf 0.45
   python scripts/evaluate.py --twopass
   python scripts/evaluate.py --split val
 """

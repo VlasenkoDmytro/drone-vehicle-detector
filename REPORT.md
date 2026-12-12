@@ -69,7 +69,7 @@ The finest cell of the YOLO detector grid is 8 px (level P3). The model practica
 - **Both training and detection run on 640 × 640 tiles from the frame at full resolution**, with 0.2 overlap. A 3840 × 2160 frame gives 32 tiles. This costs more than a single pass, but without it there is no 200–400 m range.
 - **The P3 level (stride 8) is mandatory in the detector**, while P5 (stride 32) is hardly needed for our objects.
 - `train_A` (1920 px) gives only 14 × 6 px at 400 m, below this limit. Such vehicles stay in the labels as hard examples. The eval clips (3840 px) do not have this problem.
-- **The downside of this architecture choice** is weaker detection of very large, close vehicles because the P5 branch is removed: without P5 and without such examples in train, the model sees them in pieces (`eval_E`, see section 6).
+- **The downside of this architecture choice** is weaker detection of very large, close vehicles because the P5 branch (stride 32) is removed: without P5 and without such examples in train, the model sees them in pieces (`eval_E`, see section 6).
 
 ### External models (rule 3)
 
@@ -372,18 +372,24 @@ Model `trunc`, best.pt, conf 0.35, full eval frames in 640 tiles, single pass. I
 
 Done after submission. In version 1 every training box was reviewed by hand (sections 2–3), and that took most of the time. Version 2 checks whether this review can be replaced by an automatic teacher. The training clips (`train_A`, `train_C`, `train_D`) are labeled with no human decisions. The student is the same `trunc` model with the same training settings, so any difference comes from the labels. **Answer: on eval the student is on par with version 1, not better.** Every step is in the notebook, section 10; all measurements, including rejected variants, are in the notes (in Ukrainian): [docs/experiments/track_assisted_labeling.uk.md](docs/experiments/track_assisted_labeling.uk.md).
 
-### What a human still does
+### Manual labeling: version 1 vs version 2
 
-- **Val labels.** In `train_B` the version 1 labels were corrected by hand (GT v2): missed vehicles added, partial boxes fixed, duplicates removed, ambiguous objects turned into ignore zones — 407 vehicles on the same 32 frames. Val sets the checkpoint and the threshold, as in version 1, fits the car score weights, and every teacher change was checked on it.
-- **Eval** only gives metrics.
-- So "without manual review" applies to the training clips. Version 1 was not labeled from scratch either: a human reviewed model candidates.
+| | version 1 | version 2 |
+|---|---|---|
+| training clips (`train_A`, `train_C`, `train_D`) | a human reviewed crops of YOLO11x and Grounding DINO candidates: `both` accepted automatically, the rest by hand; disputed boxes could be rejected on a kNN hint (YOLO11x embeddings); audit after training (sections 2–3) | no manual labeling: the teacher only |
+| val (`train_B`) | the same crops; boxes rejected by the hint and all accepted boxes in 0–400 m reviewed again (GT v1, 450 boxes) | full review of the frames, GT v2 (below) |
+| eval | every box by hand, missed vehicles searched on the full frame | unchanged |
+
+**How GT v2 was made.** The version 1 labels were not re-checked box by box: the task was to find what is missing or wrong. The tool (`scripts/exp_relabel.py`) splits a 4K frame into 4 × 3 overlapping tiles and zooms each to the screen, with the GT v1 boxes drawn on top. A human adds missed vehicles, fixes boxes, removes non-vehicles and duplicates (duplicates are highlighted), and marks ambiguous objects as ignore zones. The tool remembers the decisions and carries them to the next frames with camera motion compensated, so static ambiguous objects (roofs, parking lots) don't have to be decided on every frame again. No kNN hints are used. Result: of the 450 GT v1 boxes, 37 non-vehicles and 3 duplicates removed, 30 turned ambiguous, 27 missed vehicles added, 10 boxes fixed → **407 vehicles and 33 ignore zones** on the same 32 frames. GT v1 is unchanged: the version 1 model and threshold were chosen on it.
+
+**What the human labels do in version 2.** Val sets the checkpoint and the threshold, as in version 1, fits the car score weights, and every teacher change was checked on it. Eval only gives metrics. So "without manual review" applies to the training clips: human decisions in version 2 are on the 32 val frames only, in version 1 on every train and val frame. Version 1 was not labeled from scratch either: a human reviewed model candidates.
 
 ### Teacher
 
 Candidates are the same YOLO11x and Grounding DINO boxes as in version 1 (section 2), on the same key frames.
 1. **Anchors** — `both` boxes with DINO confidence ≥ 0.4. If the camera barely moves (median shift < 5 px per second; of our clips only `train_A`), a candidate with ≥ 10% moving pixels (three-frame difference, Δ = 1/6 s) is also an anchor.
-2. **Tracks** grow from anchors forward and backward in time, with camera motion compensated and DINOv2 crop similarity; weak `dino_only` boxes join only when very close. Boxes on anchored tracks become vehicle labels.
-3. **Car score** — logistic regression on DINO confidence, log box size and "carness": DINOv2 similarity of the crop to anchors from other frames, minus the median over the clip's anchors (so the scale does not depend on how many anchors a clip has). The weights are fitted on val.
+2. **Tracks** grow from anchors forward and backward in time, with camera motion compensated and DINOv2 crop similarity (a self-supervised model from Meta; unlike the Grounding DINO detector, it finds nothing in the frame and only gives an appearance feature vector of a crop); weak `dino_only` boxes join only when very close. Boxes on anchored tracks become vehicle labels.
+3. **Car score** — logistic regression on Grounding DINO confidence, log box size and "carness": DINOv2 similarity of the crop to anchors from other frames, minus the median over the clip's anchors (so the scale does not depend on how many anchors a clip has). The weights are fitted on val.
 4. **Promoting unanchored tracks:** a track without an anchor, with ≥ 3 boxes and a mean car score ≥ 0.7, also becomes labels.
 5. **Grey ignore zones** — all other candidates. On the training tiles they are painted grey (114, the letterbox fill), so the model is neither rewarded nor penalized there. Without them, every vehicle the teacher was unsure about would become background.
 
@@ -398,12 +404,12 @@ Each round changes only the teacher; the student and its settings stay the same.
 | 2 | carness normalization, promoting unanchored tracks | 1461 | 0.92 / 0.74 | 0.698 | 0.813 | 10 |
 | 3 | motion anchors (`train_A`) | 2111 | 0.92 / 0.74 | **0.785** | 0.864 | 95 |
 
-- **The main lever is the number of labels** at the same precision. Motion anchors raised `train_A` from 185 to 835 labels: small moving vehicles that the two models had seen only weakly.
+- **More labels at the same precision.** Motion anchors raised `train_A` from 185 to 835 labels: small moving vehicles that the two models had seen only weakly. Caveat: round 3 is invisible on val (the `train_B` camera moves, so the B labels are the same as in round 2; for reference, against the version 1 labels on `train_A` — precision 0.91, recall 0.21 → 0.89), and the round 3 student's gain on eval came largely from the epoch choice (below). The link "more labels → better student" is cleaner between rounds 1 and 2.
 - **Rejected:** (a) the round 3 student as the second model instead of YOLO11x — the teacher on val gets worse (precision / recall 0.81 / 0.40): on its own training clips the student confirms its own labels; (b) YOLO11x or the student — more anchors, but precision drops to 0.83.
 
 ### Result: version 2 = the round 3 student
 
-`trunc`, `best.pt` (epoch 24 of 30, chosen on val), conf 0.45 (maximum F1 on val), full eval frames in 640 tiles, single pass. Same format as section 6; in brackets — 95% intervals.
+Round 3 is the last planned round; on val its student is not better than the round 2 student (F1 0.360 vs 0.380, within noise), and the eval results of the rounds were already known at the time of the choice (section 9). `trunc`, `best.pt` (epoch 24 of 30, chosen on val), conf 0.45 (maximum F1 on val), full eval frames in 640 tiles, single pass. Same format as section 6; in brackets — 95% intervals.
 
 | video | range | vehicles | detection rate | precision | false alarms / min | vehicles found at least once (tracks) | TTFD median / max |
 |---|---|---|---|---|---|---|---|
@@ -415,7 +421,7 @@ Each round changes only the teacher; the student and its settings stay the same.
 - **FA/min by the task formula:** `eval_E` 180 / 22, `eval_F` 28 / 7.1 (0–200 / 200–400 m).
 - **mAP@0.5** (0–400 m): all eval 0.71 vs 0.62 for version 1; `eval_F` 0.78 vs 0.73.
 - **Beyond 400 m** (`eval_F`): 95 of 408 vehicles vs 231, but precision 0.98 vs 0.87 (false alarms / min 2.4 vs 39).
-- **Video:** [docs/eval_detector_v2.mp4](docs/eval_detector_v2.mp4).
+- **Video:** [docs/eval_detector_v2.mp4](docs/eval_detector_v2.mp4); two passes — [docs/eval_detector_v2_twopass.mp4](docs/eval_detector_v2_twopass.mp4).
 
 Comparison with version 1, F1 for 0–400 m (in brackets — 95% interval of the difference, bootstrap over frames, 2000 resamples):
 
@@ -445,15 +451,16 @@ Comparison with version 1, F1 for 0–400 m (in brackets — 95% interval of the
 
 ## 8. What next
 
-- **Retrain on the corrected labels.** Export the audit decisions (−147 non-vehicles), review ~350 train `both` boxes with DINO conf < 0.4, retrain `trunc` with the same settings, choose the threshold on val again and measure eval once. Plus hard negative mining: instead of random background tiles, tiles with the model's false boxes on train (signs, windows, curbs).
-- **Rotate the val video (leave-one-video-out).** Selection now depends on one scene (`train_B`). Four trainings with a different held-out video will show whether the choice of model, epochs and threshold is stable. ~16–20 h on CPU, ~1 h on GPU. Version 2 showed that val cannot tell neighboring epochs apart (section 7).
-- **Per-track review on top of version 2.** One human decision per unanchored track, only where the teacher is unsure, instead of one per box. Worth it if it gives a visible gain on val.
+- **Raise the teacher's recall.** On val it is 0.74; the student finds 95 far vehicles (> 400 m, `eval_F`) vs 231 in version 1. In particular: motion anchors with camera motion compensated (now only for a static camera, i.e. only `train_A`) and a val clip on which they can be measured.
+- **Per-track review on top of version 2:** one human decision per doubtful track instead of one per box — only for unanchored tracks where the teacher is unsure. Worth it if it gives a visible gain on val.
+- **Zoom-in scale augmentation.** The root of the `eval_E` failure is too few large vehicles in training (72% of `eval_E` vehicles are larger than 300 px, 3% in train). Zoom-in-only scale (e.g. 1.0–2.0 instead of the symmetric 0.75–1.25; needs a custom augmentation in ultralytics), so the model sees large vehicles without shrinking small ones. Compare with `scale=0.5` on val. Gains are expected on close scenes, risks on distant ones.
+- **Make checkpoint selection stable.** Version 2 showed that val (one scene without large vehicles) cannot tell neighboring epochs apart: val F1 is flat from epoch 4, while on eval the epochs differ more than the versions do (section 7). Options: rotate the val video (leave-one-video-out) — four trainings with a different held-out video will show whether the choice of model, epochs and threshold is stable (~16–20 h on CPU, ~1 h on GPU); or a rule fixed in advance, e.g. averaging the weights of the no-mosaic epochs.
+- **More eval scenes and several seeds.** The 200–400 m range is represented by one video (`eval_F`), 0–200 m by two very different scenes; eval describes them, not quality in general. For a reliable estimate — 5–10 clips per range, and for reliable TTFD — labeled frames every second. **Several trainings with different seeds:** each model is now trained once, and the ±2 F1 point difference between the versions (+0.024 with the same epoch rule, −0.006 with averaged weights) is within noise that the frame bootstrap does not capture.
 - **Confirm two passes properly:** add a close top-down scene to train/val, choose the scale and size threshold on val, and check on a new eval clip. An alternative or complement is bringing back a light P5.
-- **Zoom-in-only scale augmentation** (e.g. 1.0–2.0 instead of the symmetric 0.75–1.25; needs a custom augmentation in ultralytics), so the model sees large vehicles without shrinking small ones. Compare with `scale=0.5` on val. Gains are expected on close scenes, risks on distant ones.
-- **More eval scenes.** The 200–400 m range is represented by one video (`eval_F`), 0–200 m by two very different scenes; eval describes them, not quality in general. For a reliable estimate — 5–10 clips per range, and for reliable TTFD — labeled frames every second.
+- **Version 1: retrain on the corrected labels.** Export the audit decisions (−147 non-vehicles), review ~350 train `both` boxes with DINO conf < 0.4, retrain `trunc` with the same settings, choose the threshold on val again and measure eval once. Plus hard negative mining: instead of random background tiles, tiles with the model's false boxes on train (signs, windows, curbs).
+- **Version 1: search for missed vehicles in the train labels** (0 added so far): the grid view is already in the widget; there was no time to go through it.
 - **Slim without the P5 branch on more data.** `slim` still has a P5 branch in the backbone — 57% of its parameters, though small vehicles hardly need it. Without it, with the parameters moved to P2–P4, on more scenes and with stronger augmentations. Slim was rejected for the current data, not as an approach: it is 2.5 times cheaper than `trunc`, which matters on the board.
 - **Backbone with ImageNet weights** — a separate candidate alongside slim without P5 (the task allows general ImageNet weights; on small data transferred weights often help). Light timm backbones up to stride 16 only (levels P3 + P4, as in `trunc`): MobileNetV3-small ×0.5 — 272k parameters, LCNet ×0.5 — 271k, MobileNetV4-conv-small ×0.5 — 341k, MobileNetV3-small ×0.75 — 573k (already too many). With the YOLO26 neck and head (~150–200k), the ×0.5 variants fit under 500k. Requires wrapping the timm backbone as an ultralytics module or a custom trainer.
-- **Search for missed vehicles in the train labels** (0 added so far): the grid view is already in the widget; there was no time to go through it.
 - **Light structured pruning** — if more headroom in parameters or speed on the board is needed. In the same course's experiments (on VisDrone), −30% channels with P2/P3 kept gave almost no loss (99% of mAP after 12 epochs of fine-tuning). Requires Torch-Pruning, replacing `chunk` in C3k2, and a trainer that does not rebuild the model from yaml.
 
 ## 9. What we decided not to do
@@ -463,11 +470,11 @@ Comparison with version 1, F1 for 0–400 m (in brackets — 95% interval of the
 - **Denser eval frames** — because every eval frame is fully reviewed by hand, and DINO pseudo-labeling on CPU takes ~3 min per 4K frame. The cost is 3 s TTFD resolution and broken tracks.
 - **Retraining on the corrected labels.** The new model would have to be selected on val again and measured on eval again. It is the first item in What next.
 - **Manual labeling from scratch.** Rule 2: labeling starts from model output; a human only corrects it.
-- **Any choice on eval.** That is why two passes are only a labeled experiment, not the main result.
+- **Any choice on eval.** That is why two passes are only a labeled experiment, not the main result. Caveat for version 2: round 3 was not chosen on val (on val the round 2 student had F1 0.380 vs 0.360, within noise) but as the last planned round, when the eval results of the rounds were already known; so the choice of round is not fully independent of eval (section 7).
 
 ## 10. Use of AI
 
-The package and script code, the error analysis and text drafts were done together with Claude (Anthropic) in VS Code. The problem framing, the labeling and model decisions, and the check of every box are mine.
+The package and script code, the error analysis and text drafts were done together with Claude (Anthropic) in VS Code. Mine: the problem framing; the choice of research directions (what to try next, including track-based labeling and the teacher–student approach in version 2); decisions based on the data and error analysis (what to keep, what to drop, which model and threshold to choose); manual labeling.
 
 ## 11. Where things are
 

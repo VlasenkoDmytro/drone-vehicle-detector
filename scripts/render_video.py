@@ -11,6 +11,7 @@
   python scripts/render_video.py --twopass       # експеримент з двома проходами
   python scripts/render_video.py --segments eval_E:0:31 --step 3
   python scripts/render_video.py --weights runs/v2/weights/best.pt --conf 0.45 --label "v2 (trunc, auto labels)" --out docs/eval_detector_v2.mp4
+  python scripts/render_video.py --twopass --weights runs/v2/weights/best.pt --conf 0.45 --label "v2 (trunc, auto labels)" --out docs/eval_detector_v2_twopass.mp4
 """
 import argparse
 import time
