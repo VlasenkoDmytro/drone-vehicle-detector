@@ -10,6 +10,7 @@
 
 Приклад:
   python scripts/eval_frames.py
+  python scripts/eval_frames.py --preds runs/v2/eval_preds.csv --conf 0.45 --label "v2 (trunc, auto labels)" --suffix _v2
 """
 import argparse
 from pathlib import Path
@@ -31,6 +32,8 @@ def main():
     ap.add_argument("--preds", default="runs/trunc/eval_preds.csv")
     ap.add_argument("--conf", type=float, default=0.35)
     ap.add_argument("--height", type=int, default=1100, help="висота панелі, px")
+    ap.add_argument("--label", default="trunc", help="назва моделі на кадрі (латиницею: шрифт OpenCV без кирилиці)")
+    ap.add_argument("--suffix", default="", help="суфікс імені файлу, напр. _v2 -> docs/eval_frames_<кадр>_v2.jpg")
     args = ap.parse_args()
 
     setup("eval_frames", keep_awake=False)
@@ -84,7 +87,7 @@ def main():
             panels.append(crop)
         out = cv2.hconcat([np.pad(q, ((0, 0), (0, 8), (0, 0)), constant_values=255) for q in panels])
         bar = np.full((116, out.shape[1], 3), 30, np.uint8)
-        label(bar, f"{frame}   trunc, conf {args.conf}", 28, 1)
+        label(bar, f"{frame}   {args.label}, conf {args.conf}", 28, 1)
         label(bar, f"found {n['tp']}, false alarms {n['fp']}, missed {n['fn']}"
                    + (f", ignore zones {n['ign']}" if n["ign"] else ""), 58, 1)
         x = 12
@@ -95,7 +98,7 @@ def main():
             cv2.putText(bar, name, (x + 30, 97), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 1,
                         cv2.LINE_AA)
             x += 48 + 11 * len(name)
-        out_path = Path(f"docs/eval_frames_{frame}.jpg")
+        out_path = Path(f"docs/eval_frames_{frame}{args.suffix}.jpg")
         cv2.imwrite(str(out_path), cv2.vconcat([bar, out]), [cv2.IMWRITE_JPEG_QUALITY, 85])
         print(out_path, n)
 

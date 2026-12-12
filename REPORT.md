@@ -421,7 +421,7 @@ Round 3 is the last planned round; on val its student is not better than the rou
 - **FA/min by the task formula:** `eval_E` 180 / 22, `eval_F` 28 / 7.1 (0–200 / 200–400 m).
 - **mAP@0.5** (0–400 m): all eval 0.71 vs 0.62 for version 1; `eval_F` 0.78 vs 0.73.
 - **Beyond 400 m** (`eval_F`): 95 of 408 vehicles vs 231, but precision 0.98 vs 0.87 (false alarms / min 2.4 vs 39).
-- **Video:** [docs/eval_detector_v2.mp4](docs/eval_detector_v2.mp4); two passes — [docs/eval_detector_v2_twopass.mp4](docs/eval_detector_v2_twopass.mp4).
+- **Video:** [docs/eval_detector_v2.mp4](docs/eval_detector_v2.mp4); two passes — [docs/eval_detector_v2_twopass.mp4](docs/eval_detector_v2_twopass.mp4); frames with predictions and ground truth — [eval_E](docs/eval_frames_eval_E_0009.00s_v2.jpg), [eval_F](docs/eval_frames_eval_F_0015.00s_v2.jpg).
 
 Comparison with version 1, F1 for 0–400 m (in brackets — 95% interval of the difference, bootstrap over frames, 2000 resamples):
 

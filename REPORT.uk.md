@@ -421,7 +421,7 @@ mAP50-95 — середня точність, усереднена за поро
 - **FA/хв за формулою завдання:** `eval_E` 180 / 22, `eval_F` 28 / 7.1 (0–200 / 200–400 м).
 - **mAP@0.5** (0–400 м): увесь eval 0.71 проти 0.62 у версії 1; `eval_F` 0.78 проти 0.73.
 - **Далі 400 м** (`eval_F`): 95 з 408 авто проти 231, зате precision 0.98 проти 0.87 (false alarms / min 2.4 проти 39).
-- **Відео:** [docs/eval_detector_v2.mp4](docs/eval_detector_v2.mp4); з двома проходами — [docs/eval_detector_v2_twopass.mp4](docs/eval_detector_v2_twopass.mp4).
+- **Відео:** [docs/eval_detector_v2.mp4](docs/eval_detector_v2.mp4); з двома проходами — [docs/eval_detector_v2_twopass.mp4](docs/eval_detector_v2_twopass.mp4); кадри з передбаченнями й розміткою — [eval_E](docs/eval_frames_eval_E_0009.00s_v2.jpg), [eval_F](docs/eval_frames_eval_F_0015.00s_v2.jpg).
 
 Порівняння з версією 1, F1 у 0–400 м (у дужках — 95% інтервал різниці, бутстреп за кадрами, 2000 повторів):
 
