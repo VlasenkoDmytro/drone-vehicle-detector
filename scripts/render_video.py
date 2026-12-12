@@ -10,6 +10,7 @@
   python scripts/render_video.py
   python scripts/render_video.py --twopass       # експеримент з двома проходами
   python scripts/render_video.py --segments eval_E:0:31 --step 3
+  python scripts/render_video.py --weights runs/v2/weights/best.pt --conf 0.45 --label "v2 (trunc, auto labels)" --out docs/eval_detector_v2.mp4
 """
 import argparse
 import time
@@ -40,6 +41,7 @@ def main():
                     help="відео:від_с:до_с")
     ap.add_argument("--weights", default="runs/trunc/weights/best.pt")
     ap.add_argument("--conf", type=float, default=0.35)
+    ap.add_argument("--label", default="trunc", help="назва моделі на відео (латиницею: шрифт OpenCV без кирилиці)")
     ap.add_argument("--step", type=int, default=5, help="брати кожен N-й кадр")
     ap.add_argument("--long-side", type=int, default=1080, help="розмір кадру у відео, px")
     ap.add_argument("--twopass", action="store_true",
@@ -93,7 +95,7 @@ def main():
             shade(out, 0, 0, out.shape[1], 88)
             shade(out, 0, out.shape[0] - 84, 130, out.shape[0])
             put(out, f"{video}  t={i / fps:4.1f} s  boxes: {len(b)}", (10, 28))
-            put(out, f"trunc, {'2 passes (post-eval experiment)' if args.twopass else '1 pass'}, conf {args.conf}", (10, 54), 0.5)
+            put(out, f"{args.label}, {'2 passes (post-eval experiment)' if args.twopass else '1 pass'}, conf {args.conf}", (10, 54), 0.5)
             put(out, f"every {args.step}th frame, downscaled from {max(img.shape[:2])} px", (10, 76), 0.5)
             y = out.shape[0] - 14
             for color, name in BANDS.values():

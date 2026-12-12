@@ -2,11 +2,11 @@
 
 **English** · [Українська](README.uk.md)
 
-> **Version 2, work in progress.** This branch holds version 2: automatic labeling with a teacher → student scheme, without manual labeling (notes, in Ukrainian: [docs/experiments/track_assisted_labeling.uk.md](docs/experiments/track_assisted_labeling.uk.md)). It is still changing, so this README and the report have not been updated yet and describe version 1. **Please review version 1** — tag [`submission-v1`](https://github.com/VlasenkoDmytro/drone-vehicle-detector/tree/submission-v1).
+> **Two versions.** Version 1 is the submitted one (tag [`submission-v1`](https://github.com/VlasenkoDmytro/drone-vehicle-detector/tree/submission-v1)): its training labels were reviewed by hand. Version 2 was done after submission: the same detector trained on labels from an automatic teacher, with no manual review of the training clips — see [Version 2](#version-2-training-labels-without-manual-review). The sections before it describe version 1.
 
 A vehicle detector (one class, `vehicle`, < 500k parameters) for drone video, with metrics reported separately for the 0–200 m and 200–400 m distance ranges. Every step is in the notebook [vehicle_det.ipynb](vehicle_det.ipynb); the code is in the [vehdet/](vehdet/) package. A detailed description of all steps, tables and reasoning is in the report [REPORT.md](REPORT.md); how to run it is in [docs/how_to_run.md](docs/how_to_run.md).
 
-**In the repo:** weights — [runs/trunc/weights/best.pt](runs/trunc/weights/best.pt); eval frames with predictions and ground truth — [eval_E](docs/eval_frames_eval_E_0009.00s.jpg), [eval_F](docs/eval_frames_eval_F_0015.00s.jpg); detector video — [docs/eval_detector.mp4](docs/eval_detector.mp4) (15 s of each eval clip, every 5th frame, downscaled to 1080 px; detection runs on the full frame).
+**In the repo:** weights — [runs/trunc/weights/best.pt](runs/trunc/weights/best.pt) (version 2: [runs/v2/weights/best.pt](runs/v2/weights/best.pt)); eval frames with predictions and ground truth — [eval_E](docs/eval_frames_eval_E_0009.00s.jpg), [eval_F](docs/eval_frames_eval_F_0015.00s.jpg); detector video — [docs/eval_detector.mp4](docs/eval_detector.mp4) (15 s of each eval clip, every 5th frame, downscaled to 1080 px; detection runs on the full frame; version 2: [docs/eval_detector_v2.mp4](docs/eval_detector_v2.mp4)).
 
 The work was done under tight time constraints. The result is a proof of concept: it shows the approach works but needs further improvement.
 
@@ -80,11 +80,35 @@ FA/min by the task formula (FP × 60 / N_frames): `eval_E` — 300 / 109, `eval_
 
 **Evaluation limitations.** These metrics are preliminary and may change after further review and labeling of eval: some missed vehicles or errors in existing boxes may remain undetected. Also, the post-training train audit found errors in the training labels; after fixing them and retraining, the model may perform differently. So the current numbers should be read as the outcome of this experiment, not as a final characterization of the model.
 
+## Version 2: training labels without manual review
+
+Done after submission. Version 1 was trained on pseudo-labels reviewed by hand. In version 2 the training clips (`train_A`, `train_C`, `train_D`) are labeled only by an automatic teacher; the student is the same `trunc` model with the same training settings. Human labels are used only for selection and evaluation: val (`train_B`, re-labeled by hand) sets the checkpoint, the threshold conf = 0.45 and the weights of the car score below; eval only gives metrics. Code — [notebook section 10](vehicle_det.ipynb); details — [report, section 7](REPORT.md#7-version-2-training-labels-without-manual-review); notes (in Ukrainian) — [docs/experiments/track_assisted_labeling.uk.md](docs/experiments/track_assisted_labeling.uk.md).
+
+**Teacher.**
+1. Anchors: boxes found by both YOLO11x and Grounding DINO, with DINO confidence ≥ 0.4; on the static-camera clip `train_A`, also candidates that move between frames.
+2. Tracks are grown from anchors across frames (with camera motion compensated); their boxes become vehicle labels.
+3. A track without an anchor also becomes labels if it has ≥ 3 boxes and a mean car score ≥ 0.7 (logistic regression on DINO confidence, box size and DINOv2 crop similarity to the anchors).
+4. All other candidates become grey ignore zones: they are painted out on the training tiles, so they count neither as vehicles nor as background.
+
+On val the teacher reaches precision 0.92 and recall 0.74 against the manual labels. It was refined over three rounds, each checked on val. A fourth round, with the student as the second model, was rejected: on its own training clips it confirms its own labels.
+
+**Results on eval** (one pass; v1 → v2):
+
+| video | range | vehicles | detection rate | precision | false alarms / min |
+|---|---|---|---|---|---|
+| `eval_E` | 0–200 m | 29 | 0.17 → 0.52 | 0.08 → 0.31 | 100 → 60 |
+| `eval_E` | 200–400 m | 0 | — | 0 of 20 → 0 of 4 boxes | 36 → 7.3 |
+| `eval_F` | 0–200 m | 105 | 0.77 → 0.81 | 0.94 → 0.91 | 5.9 → 9.4 |
+| `eval_F` | 200–400 m | 123 | 0.82 → 0.78 | 0.99 → 0.98 | 1.2 → 2.4 |
+| `eval_F` | > 400 m | 408 | 0.57 → 0.23 | 0.87 → 0.98 | 39 → 2.4 |
+
+F1 for 0–400 m, v2 − v1 with 95% bootstrap intervals: `eval_F` −0.011 [−0.034, 0.012], `eval_E` +0.28 [0.18, 0.38]. The `eval_E` gain comes mostly from which epoch became `best.pt`, not from the labels: val cannot tell neighboring epochs apart. With the same epoch rule for both models, or with weights averaged over the last 10 epochs, the differences are within noise (all eval: −0.006 [−0.031, 0.021]). Beyond 400 m, v2 finds fewer vehicles but with far fewer false alarms. **Bottom line:** without manual review of the training labels, the detector is on par with version 1, not better.
+
 ## What next
 
 - Retrain the model on the corrected labels
 - Improve recall of the train labels (find missed vehicles)
-- Check that model selection is stable
+- Make checkpoint selection stable (in version 2, val could not tell neighboring epochs apart)
 - Confirm performance on top-down scenes
 - Improve scale augmentation
 - Extend the eval set
@@ -94,4 +118,4 @@ FA/min by the task formula (FP × 60 / N_frames): `eval_E` — 300 / 109, `eval_
 - Try a backbone with ImageNet weights
 - Consider structured pruning
 
-Experiment details, limitations and possible directions are in the [report, sections 7–8](REPORT.md#7-what-next).
+Experiment details, limitations and possible directions are in the [report, sections 8–9](REPORT.md#8-what-next).

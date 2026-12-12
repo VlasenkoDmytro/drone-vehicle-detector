@@ -3,6 +3,8 @@
 data/*
 !data/labels/
 !data/labels_eval/
+!data/labels_v2/
+!data/labels_auto/
 !data/pseudo/
 !data/pseudo_eval/
 !data/review/

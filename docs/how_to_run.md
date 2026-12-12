@@ -44,4 +44,4 @@ python scripts/train.py --models trunc --epochs 30   # tiles from data/labels ->
 2. Notebook [vehicle_det.ipynb](../vehicle_det.ipynb), section 7: the review widget reads `data/review/boxes/decisions.json`, so our decisions are reproduced without clicks; 7.4 exports `data/labels`.
 3. `python scripts/pseudo_label.py --eval`, then section 9 of the notebook (9.3–9.4 — eval review and export, 9.5 — metrics).
 
-The notebook text and code comments are in Ukrainian. Notebook sections and result files are described in the report [REPORT.md](../REPORT.md), section 10.
+The notebook text and code comments are in Ukrainian. Notebook sections and result files are described in the report [REPORT.md](../REPORT.md), section 11.
