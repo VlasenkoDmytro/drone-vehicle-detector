@@ -370,7 +370,7 @@ Model `trunc`, best.pt, conf 0.35, full eval frames in 640 tiles, single pass. I
 
 ## 7. Version 2: training labels without manual review
 
-Done after submission. In version 1 every training box was reviewed by hand (sections 2–3), and that took most of the time. Version 2 checks whether this review can be replaced by an automatic teacher. The training clips (`train_A`, `train_C`, `train_D`) are labeled with no human decisions. The student is the same `trunc` model with the same training settings, so any difference comes from the labels. **Answer: on eval the student is on par with version 1, not better.** Every step is in the notebook, section 10; all measurements, including rejected variants, are in the notes (in Ukrainian): [docs/experiments/track_assisted_labeling.uk.md](docs/experiments/track_assisted_labeling.uk.md).
+Done after submission. In version 1 every training box was reviewed by hand (sections 2–3), and that took most of the time. Version 2 checks whether this review can be replaced by an automatic teacher. The training clips (`train_A`, `train_C`, `train_D`) are labeled with no human decisions. The student is the same `trunc` model with the same training settings, so any difference comes from the labels. **Answer: on eval the student is on par with version 1, not better.** Every step is in the notebook, section 10; a summary of all measurements, including rejected variants, is in [docs/experiments/track_assisted_labeling.md](docs/experiments/track_assisted_labeling.md) (full notes in Ukrainian).
 
 ### Manual labeling: version 1 vs version 2
 
@@ -490,5 +490,5 @@ The package and script code, the error analysis and text drafts were done togeth
 | Metrics and predictions | `runs/trunc/eval_metrics.csv`, `eval_metrics_twopass.csv`, `eval_metrics_run1.csv`, `eval_preds.csv`, `val_preds.csv` |
 | Threshold selection | `docs/conf_sweep_val.csv`, `docs/conf_sweep_val.png` |
 | Eval frames and video | `docs/eval_frames_*.jpg`, `docs/eval_detector*.mp4` |
-| Version 2 | weights and metrics — `runs/v2/` (`best.pt`, `eval_metrics*.csv`, `ci_f1*.csv`); teacher labels — `data/labels_auto/`; val GT v2 — `data/labels_v2/`; experiment scripts — `scripts/exp_*.py`; notes — [docs/experiments/track_assisted_labeling.uk.md](docs/experiments/track_assisted_labeling.uk.md) |
+| Version 2 | weights and metrics — `runs/v2/` (`best.pt`, `eval_metrics*.csv`, `ci_f1*.csv`); teacher labels — `data/labels_auto/`; val GT v2 — `data/labels_v2/`; experiment scripts — `scripts/exp_*.py`; notes — [docs/experiments/track_assisted_labeling.md](docs/experiments/track_assisted_labeling.md) (summary; full notes in Ukrainian) |
 | Run logs | `logs/` |

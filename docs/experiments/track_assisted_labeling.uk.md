@@ -1,5 +1,7 @@
 # Експеримент: розмітка з використанням треків (Track-assisted labeling)
 
+[English — summary](track_assisted_labeling.md) · **Українська — повні нотатки**
+
 Статус: **у роботі** (MVP на `train_B`). Відгалужено від версії v1 [`submission-v1`](https://github.com/VlasenkoDmytro/drone-vehicle-detector/tree/submission-v1). Дані попередньої версії (`data/frames`, `data/pseudo`, `data/labels`) експеримент лише читає; усе нове пишеться в `data/exp_track/`.
 
 Позначення: **модель v1** — модель зданої версії `submission-v1` (`runs/trunc`), навчена на розмітці train v1; **GT v1** — розмітка версії v1, **GT v2** — переразмітка `train_B` у цьому експерименті (val); «коло N» — учні цього експерименту.
@@ -821,6 +823,7 @@ Eval — 28 кадрів, 257 авто у 0–400 м, тож інтервали 
 - README перебудовано під версію 2 (рішення 12 грудня): розмітка — вчитель і ручна розмітка лише val/eval, результати — v2 з порівнянням з v1; опис ручної перевірки й контролю якості версії 1 лишився у звіті (розділи 2–3, 7). Спершу українська версія, англійська — після вичитки.
 - Звірка README зі звітом і правилами завдання: додано правки розмітки v2 (правило 2), зони ігнорування eval, застереження, що коло 3 обрано не за val (учень кола 2 на val F1 0.380 проти 0.360) і після перегляду eval кіл (правило 1, також у REPORT розділи 7 і 9); `docs/how_to_run.uk.md` переписано під версію 2 (`scripts/evaluate.py --model v2 --conf 0.45` відтворює `runs/v2/eval_metrics.csv`).
 - Кадри eval з передбаченнями версії 2: `scripts/eval_frames.py` отримує `--label` і `--suffix` (кадри v1 не перезаписуються) → `docs/eval_frames_eval_E_0009.00s_v2.jpg`, `docs/eval_frames_eval_F_0015.00s_v2.jpg` (`--preds runs/v2/eval_preds.csv --conf 0.45`); комірка 10.7, README, REPORT.
+- Англійський підсумок цього документа — `docs/experiments/track_assisted_labeling.md`; англійські README і REPORT посилаються на нього.
 - Окреме зауваження: клітинка 9.5 перезаписує `runs/trunc/eval_metrics.csv` без колонки `fa_task_formula`, яку додає `scripts/evaluate.py`. Значення ті самі. Це стара розбіжність v1; у v2 її немає.
 
 ## Наступні кроки (обговорюються)
