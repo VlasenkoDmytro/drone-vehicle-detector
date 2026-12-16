@@ -46,3 +46,6 @@ __pycache__/
 .vscode/
 *.part
 README.before_rewrite.md
+
+# проміжний файл квантизації (quant_pre_process)
+*.pre.onnx

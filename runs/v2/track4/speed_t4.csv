@@ -1,0 +1,6 @@
+backend,threads,tile_ms_p50,tile_ms_p95,fps_1080p_6tiles,speedup_vs_pytorch,size_mb
+PyTorch FP32,4,65.39,75.09,2.55,1.0,1.28
+ONNX FP32,4,31.18,42.15,5.34,2.1,2.17
+ONNX INT8,4,69.16,86.12,2.41,0.95,0.83
+OpenVINO FP32,4,41.31,50.74,4.03,1.58,2.22
+OpenVINO INT8,4,33.13,47.35,5.03,1.97,0.94
