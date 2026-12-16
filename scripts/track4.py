@@ -10,8 +10,15 @@
                                                                               -> det_ov_fp32.xml, det_ov_int8.xml
   speed     затримка на тайл 640 x 640, batch 1, CPU, однакова кількість потоків,
             10 раундів з чергуванням варіантів                                -> speed_t<потоки>.csv
+  batch     час кадру 1080p (6 тайлів): 6 запусків batch 1 проти одного batch 6; для batch 6 —
+            свої ONNX, INT8 і OpenVINO (калібрування — ті самі тайли групами по 6);
+            3 повтори, у кожному раунді порядок варіантів перемішується
+                                                                              -> *_b6.*, speed_frame_t<потоки>.csv,
+                                                                                 speed_frame_runs_t<потоки>.csv
   eval      метрики на eval тим самим кодом, що scripts/evaluate.py (conf 0.45, обраний на val);
             PyTorch — збережені передбачення runs/v2/eval_preds.csv          -> eval_metrics_*.csv, eval_summary.csv
+  ci        95 % інтервали: парний бутстреп за кадрами eval (2000 повторів) для mAP@0.5 і
+            detection rate / precision на 200–400 м та їхніх різниць з PyTorch -> eval_ci.csv
   demo      відео: детектор (за замовчуванням ONNX FP32 — найшвидший без втрати точності)
             + ByteTrack, ID і сліди треків                                    -> docs/track4_demo_<відео>.mp4 і .webp
 
@@ -41,16 +48,21 @@ CONF = 0.45          # обрано на val (README)
 
 # ---------------------------------------------------------------- модель
 
-def export_fp32():
-    dst = OUT / "det_fp32.onnx"
+def _sfx(batch):
+    return "" if batch == 1 else f"_b{batch}"
+
+
+def export_fp32(batch=1):
+    """ONNX зі сталим входом batch x 3 x 640 x 640 (batch 6 — усі тайли кадру 1080p за один запуск)."""
+    dst = OUT / f"det_fp32{_sfx(batch)}.onnx"
     if dst.exists():
         return dst
     from ultralytics import YOLO
     pt = OUT / "det.pt"                       # копія, щоб експорт не писав у runs/v2/weights
     shutil.copy(WEIGHTS, pt)
     # модель v2 працює зі звичайною (one-to-many) головою і NMS (end2end=False), тож і ONNX так само:
-    # вихід 1 x 5 x N (cx, cy, w, h, conf), NMS — у OnnxDet, як в ultralytics (IoU 0.7)
-    shutil.move(YOLO(pt).export(format="onnx", imgsz=TILE, simplify=True, verbose=False), dst)
+    # вихід batch x 5 x N (cx, cy, w, h, conf), NMS — у OnnxDet, як в ultralytics (IoU 0.7)
+    shutil.move(YOLO(pt).export(format="onnx", imgsz=TILE, batch=batch, simplify=True, verbose=False), dst)
     return dst
 
 
@@ -58,8 +70,15 @@ def to_blob(bgr):
     return cv2.dnn.blobFromImage(bgr, 1 / 255, (TILE, TILE), swapRB=True)
 
 
-def quantize_int8(fp32, n_calib=128, seed=0):
-    dst = OUT / "det_int8.onnx"
+def calib_blobs(batch=1, n_calib=128, seed=0):
+    """Калібрувальні тайли train групами по batch (для batch 6: 21 група, 126 тайлів)."""
+    tiles = calib_tiles(n_calib, seed)
+    return [np.concatenate([to_blob(cv2.imread(str(p))) for p in tiles[i:i + batch]])
+            for i in range(0, len(tiles) - batch + 1, batch)]
+
+
+def quantize_int8(fp32, batch=1):
+    dst = OUT / f"det_int8{_sfx(batch)}.onnx"
     if dst.exists():
         return dst
     import onnx
@@ -67,13 +86,13 @@ def quantize_int8(fp32, n_calib=128, seed=0):
                                           QuantType, quantize_static)
     from onnxruntime.quantization.shape_inference import quant_pre_process
 
-    pre = OUT / "det_fp32.pre.onnx"
+    pre = OUT / f"det_fp32{_sfx(batch)}.pre.onnx"
     quant_pre_process(str(fp32), str(pre), skip_symbolic_shape=True)
     convs = [n.name for n in onnx.load(str(pre)).graph.node if n.op_type == "Conv"]
     # вихідні 1x1-згортки голови (бокси cv2.*.2 і класи cv3.*.2) лишаються у float — рецепт заняття 16
     head = [c for c in convs if c.endswith((".2/Conv",)) and ("cv2." in c or "cv3." in c)]
 
-    calib = calib_tiles(n_calib, seed)
+    calib = calib_blobs(batch)
     inp = "images"
 
     class Reader(CalibrationDataReader):
@@ -81,8 +100,8 @@ def quantize_int8(fp32, n_calib=128, seed=0):
             self.it = iter(calib)
 
         def get_next(self):
-            p = next(self.it, None)
-            return None if p is None else {inp: to_blob(cv2.imread(str(p)))}
+            b = next(self.it, None)
+            return None if b is None else {inp: b}
 
     t = time.time()
     quantize_static(str(pre), str(dst), Reader(), quant_format=QuantFormat.QDQ,
@@ -91,8 +110,8 @@ def quantize_int8(fp32, n_calib=128, seed=0):
                     calibrate_method=CalibrationMethod.Percentile,
                     extra_options={"ActivationSymmetric": True, "WeightSymmetric": True,
                                    "CalibPercentile": 99.999})
-    print(f"INT8: {len(convs) - len(head)} з {len(convs)} згорток квантовано, у float: {len(head)}; "
-          f"калібрування {len(calib)} тайлів train за {time.time() - t:.0f} с")
+    print(f"INT8 batch {batch}: {len(convs) - len(head)} з {len(convs)} згорток квантовано, у float: {len(head)}; "
+          f"калібрування {len(calib) * batch} тайлів train за {time.time() - t:.0f} с")
     return dst
 
 
@@ -132,11 +151,11 @@ def calib_tiles(n_calib=128, seed=0):
     return [tiles[i] for i in sorted(pick)]
 
 
-def openvino_models(fp32):
+def openvino_models(fp32, batch=1):
     """OpenVINO IR: FP32 (точність f32 примусово) і INT8 через NNCF на тих самих 128 тайлах train.
     На CPU INT8 дає виграш саме в OpenVINO, а не в ONNX Runtime QDQ (заняття 16)."""
     import openvino as ov
-    f32_xml, i8_xml = OUT / "det_ov_fp32.xml", OUT / "det_ov_int8.xml"
+    f32_xml, i8_xml = OUT / f"det_ov_fp32{_sfx(batch)}.xml", OUT / f"det_ov_int8{_sfx(batch)}.xml"
     core = ov.Core()
     if not f32_xml.exists():
         ov.save_model(ov.convert_model(str(fp32)), str(f32_xml), compress_to_fp16=False)
@@ -144,12 +163,14 @@ def openvino_models(fp32):
         import nncf
         t = time.time()
         model = core.read_model(str(f32_xml))
-        data = nncf.Dataset(calib_tiles(), lambda p: to_blob(cv2.imread(str(p))))
+        calib = calib_blobs(batch)
+        data = nncf.Dataset(calib)
         # вихідні згортки голови (бокси й класи) лишаються у float, як і в ONNX Runtime-варіанті
         ignored = nncf.IgnoredScope(patterns=[r".*cv[23]\.\d\.2/Conv.*"], validate=False)
-        q = nncf.quantize(model, data, subset_size=128, ignored_scope=ignored)
+        q = nncf.quantize(model, data, subset_size=len(calib), ignored_scope=ignored)
         ov.save_model(q, str(i8_xml), compress_to_fp16=False)
-        print(f"OpenVINO INT8 (NNCF): калібрування 128 тайлів train за {time.time() - t:.0f} с")
+        print(f"OpenVINO INT8 (NNCF) batch {batch}: калібрування {len(calib) * batch} тайлів train "
+              f"за {time.time() - t:.0f} с")
     return f32_xml, i8_xml
 
 
@@ -233,6 +254,176 @@ def step_speed(models, threads, n=300, warm=30):
     df.to_csv(OUT / f"speed_t{threads}.csv", index=False)
     print(f"\n== швидкість, тайл 640 x 640, batch 1, CPU, {threads} потоки, {n} прогонів після прогріву {warm}, "
           f"{rounds} раундів з чергуванням")
+    print(df.to_string(index=False))
+
+
+def step_batch(models1, models6, threads, n=100, warm=10, repeats=3, seed=0):
+    """Час кадру 1080p (6 тайлів): 6 запусків batch 1 проти одного запуску batch 6, лише мережа."""
+    import pandas as pd
+    import torch
+    tiles = sorted(Path("data/tiles/images/val").glob("*.jpg"))[:48] or \
+        sorted(Path("data/tiles/images/train").glob("*.jpg"))[:48]
+    one = [to_blob(cv2.imread(str(p))) for p in tiles]
+    frames = [one[i:i + 6] for i in range(0, len(one), 6)]                 # 8 «кадрів» по 6 тайлів
+    six = [np.concatenate(f) for f in frames]
+    torch.set_num_threads(threads)
+    from ultralytics import YOLO
+    net = YOLO(WEIGHTS).model.fuse().eval()
+
+    def pt(b):
+        y = net(torch.from_numpy(b))
+        return (y[0] if isinstance(y, (list, tuple)) else y).numpy()
+
+    raw1 = {"PyTorch FP32": pt, **{k: make_det(k, p, threads).raw for k, p in models1.items()}}
+    raw6 = {"PyTorch FP32": pt, **{k: make_det(k, p, threads).raw for k, p in models6.items()}}
+    fns = {}
+    for k in raw1:
+        fns[(k, "6 x batch 1")] = lambda f, r=raw1[k]: [r(b) for b in frames[f]]
+        fns[(k, "batch 6")] = lambda f, r=raw6[k]: r(six[f])
+
+    with torch.inference_mode():
+        for k in raw1:                            # перевірка: batch 6 рахує те саме, що 6 x batch 1
+            a = np.concatenate([np.asarray(y) for y in fns[(k, "6 x batch 1")](0)])
+            b = np.asarray(fns[(k, "batch 6")](0))
+            print(f"{k}: вихід batch 6 {b.shape}, макс. різниця з 6 x batch 1 по conf "
+                  f"{np.abs(a[:, 4] - b[:, 4]).max():.4f}")
+        # repeats повних повторів; у кожному раунді порядок варіантів перемішується (seed фіксований),
+        # щоб жоден варіант не йшов завжди після «важкого» сусіда
+        rng, keys, rounds, runs = np.random.default_rng(seed), list(fns), 10, []
+        for rep in range(repeats):
+            res = {k: [] for k in keys}
+            for j in rng.permutation(len(keys)):
+                for i in range(warm):
+                    fns[keys[j]](i % len(frames))
+            for r in range(rounds):
+                for j in rng.permutation(len(keys)):
+                    for i in range(n // rounds):
+                        t = time.perf_counter_ns()
+                        fns[keys[j]](i % len(frames))
+                        res[keys[j]].append((time.perf_counter_ns() - t) / 1e6)
+            for (k, mode), ts in res.items():
+                runs.append({"repeat": rep + 1, "backend": k, "mode": mode,
+                             "frame_ms_p50": round(float(np.median(ts)), 1),
+                             "frame_ms_p95": round(float(np.percentile(ts, 95)), 1)})
+            print(f"повтор {rep + 1} з {repeats}: " + ", ".join(
+                f"{k} {m} {np.median(v):.0f}" for (k, m), v in res.items()))
+    runs = pd.DataFrame(runs)
+    runs.to_csv(OUT / f"speed_frame_runs_t{threads}.csv", index=False)
+
+    # по кожному повтору: виграш batch 6 і прискорення найкращого режиму до найкращого режиму PyTorch
+    w = runs.pivot_table(index=["repeat", "backend"], columns="mode", values="frame_ms_p50").reset_index()
+    w["gain"] = w["6 x batch 1"] / w["batch 6"]
+    w["best"] = w[["6 x batch 1", "batch 6"]].min(axis=1)
+    w["speedup"] = w.repeat.map(w[w.backend == "PyTorch FP32"].set_index("repeat").best) / w.best
+
+    def mr(s, d=1):                                   # медіана [мін–макс] по повторах
+        return f"{s.median():.{d}f} [{s.min():.{d}f}–{s.max():.{d}f}]"
+
+    rows = []
+    for k in raw1:
+        g = w[w.backend == k]
+        p95 = runs[runs.backend == k].groupby("mode").frame_ms_p95.median()
+        best = "batch 6" if g["batch 6"].median() < g["6 x batch 1"].median() else "6 x batch 1"
+        rows.append({"backend": k, "ms_6xb1": mr(g["6 x batch 1"], 0), "ms_b6": mr(g["batch 6"], 0),
+                     "p95_6xb1": round(p95["6 x batch 1"]), "p95_b6": round(p95["batch 6"]),
+                     "b6_gain": mr(g.gain, 2), "best_mode": best,
+                     "fps_best": round(1000 / g.best.median(), 1), "speedup_vs_pytorch": mr(g.speedup, 2)})
+    df = pd.DataFrame(rows)
+    df.to_csv(OUT / f"speed_frame_t{threads}.csv", index=False)
+    print(f"\n== час кадру 1080p = 6 тайлів 640, мс, CPU, {threads} потоки; {repeats} повтори по {n} кадрів "
+          f"після прогріву {warm}, {rounds} раундів з перемішаним порядком; медіана [мін–макс] по повторах")
+    print(df.to_string(index=False))
+
+
+def _ap_parts(P, G):
+    """Як evaluate.ap50 («разом», 0–400 м), але для бутстрепу: кадр, conf і tp кожного передбачення.
+    Зіставлення жадібне за спаданням conf у межах кадру, тож tp не залежить від вибірки кадрів."""
+    from vehdet.evaluate import iou_matrix
+    cols = ["x1", "y1", "x2", "y2"]
+    p = P.sort_values("conf", ascending=False).reset_index(drop=True)
+    gb = {k: v[cols].values for k, v in G.groupby(["video", "frame"])}
+    used = {k: np.zeros(len(v), bool) for k, v in gb.items()}
+    tp = np.zeros(len(p), bool)
+    for i, r in enumerate(p.itertuples()):
+        k = (r.video, r.frame)
+        if k in gb:
+            m = iou_matrix(np.array([[r.x1, r.y1, r.x2, r.y2]]), gb[k])[0]
+            m[used[k]] = 0
+            j = int(m.argmax())
+            if m[j] >= 0.5:
+                tp[i], used[k][j] = True, True
+    return p, tp
+
+
+def _ap(conf, tp, w_pred, n_gt):
+    """AP за all-point з огинаючою; w_pred — скільки разів кадр передбачення потрапив у вибірку."""
+    keep = w_pred > 0
+    conf, tp, w = conf[keep], tp[keep], w_pred[keep]
+    o = np.argsort(-conf, kind="stable")
+    tp, w = tp[o], w[o]
+    ctp, cnt = np.cumsum(tp * w), np.cumsum(w)
+    rec = np.concatenate([[0], ctp / n_gt, [ctp[-1] / n_gt if len(ctp) else 0]])
+    prec = np.concatenate([[1], ctp / np.maximum(cnt, 1), [0]])
+    prec = np.maximum.accumulate(prec[::-1])[::-1]
+    return float(np.sum(np.diff(rec) * prec[1:]))
+
+
+def step_ci(models, reps=2000, seed=0):
+    """95 % інтервали на eval: парний бутстреп за кадрами (ті самі кадри для всіх варіантів), як
+    scripts/exp_round_ci.py: mAP@0.5 0–400 м і detection rate / precision на 200–400 м (conf 0.45)
+    кожного варіанта та їхні різниці з PyTorch FP32."""
+    import pandas as pd
+    from vehdet import evaluate
+    videos, bands = ["eval_E", "eval_F"], ("0-200", "200-400")
+    ign = evaluate.load_ignore("data/review/eval/ignore_eval.json")
+    gt, frm = evaluate.load_gt("data/labels_eval", videos)
+    fkeys = list(zip(frm.video, frm.frame))
+    fidx = {k: i for i, k in enumerate(fkeys)}
+    keyset = set(fkeys)
+    inside = lambda d: evaluate.apply_ignore(d[[k in keyset for k in zip(d.video, d.frame)]], ign)
+    G = evaluate.add_band(inside(gt))
+    G = G[G.band.isin(bands)]
+    ngt_f = np.bincount([fidx[k] for k in zip(G.video, G.frame)], minlength=len(fkeys))
+
+    preds = {"PyTorch FP32": pd.read_csv("runs/v2/eval_preds.csv")}
+    preds.update({k: pd.read_csv(OUT / f"eval_preds_{Path(p).stem}.csv") for k, p in models.items()})
+    parts = {}
+    for name, pr in preds.items():
+        P = evaluate.add_band(inside(pr))
+        p, tp = _ap_parts(P[P.band.isin(bands)], G)
+        f_ap = np.array([fidx[k] for k in zip(p.video, p.frame)])
+        g, q = evaluate.match(inside(pr), inside(gt), conf=CONF, iou=0.3)   # як у metrics, IoU 0.3
+        g, q = g[g.band == "200-400"], q[q.band == "200-400"]
+        cnt = lambda d, col=None: np.bincount([fidx[k] for k in zip(d.video, d.frame)],
+                                              weights=None if col is None else d[col].astype(float),
+                                              minlength=len(fkeys))
+        parts[name] = (p.conf.values, tp, f_ap, cnt(g), cnt(g, "hit"), cnt(q), cnt(q, "tp"))
+        ap_full = _ap(p.conf.values, tp, np.ones(len(tp)), ngt_f.sum())
+        print(f"{name}: mAP@0.5 {ap_full:.3f} (evaluate.ap50: "
+              f"{evaluate.ap50(pr, gt, frm, ignore=ign)['разом']:.3f})")
+
+    def stats(pt, w):
+        conf, tp, f_ap, n, k, npd, ntp = pt
+        return (_ap(conf, tp, w[f_ap], (w * ngt_f).sum()),
+                (w * k).sum() / (w * n).sum(), (w * ntp).sum() / max((w * npd).sum(), 1))
+
+    rng = np.random.default_rng(seed)
+    F = len(fkeys)
+    W = [np.bincount(rng.integers(0, F, F), minlength=F).astype(float) for _ in range(reps)]
+    full = {k: np.array(stats(v, np.ones(F))) for k, v in parts.items()}
+    boot = {k: np.array([stats(v, w) for w in W]) for k, v in parts.items()}
+    q = lambda v: f"[{np.percentile(v, 2.5):.3f}, {np.percentile(v, 97.5):.3f}]"
+    rows = []
+    for k in parts:
+        for j, m in enumerate(["mAP@0.5 0-400", "detection rate 200-400", "precision 200-400"]):
+            d = boot[k][:, j] - boot["PyTorch FP32"][:, j]
+            rows.append({"backend": k, "metric": m, "value": round(full[k][j], 3), "ci95": q(boot[k][:, j]),
+                         "diff_vs_pytorch": round(full[k][j] - full["PyTorch FP32"][j], 3),
+                         "diff_ci95": q(d) if k != "PyTorch FP32" else "",
+                         "share_diff_gt0": round(float((d > 0).mean()), 3) if k != "PyTorch FP32" else ""})
+    df = pd.DataFrame(rows)
+    df.to_csv(OUT / "eval_ci.csv", index=False)
+    print(f"\n== eval, парний бутстреп за кадрами ({F} кадрів, {reps} повторів), 95 % інтервали")
     print(df.to_string(index=False))
 
 
@@ -348,7 +539,7 @@ def webp_from_mp4(mp4, hz, top=640):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--steps", nargs="+", default=["export", "quant", "openvino", "speed", "eval", "demo"])
+    ap.add_argument("--steps", nargs="+", default=["export", "quant", "openvino", "speed", "batch", "eval", "ci", "demo"])
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--demo-video", default="eval_F")
     ap.add_argument("--demo-start", type=float, default=10.0)
@@ -369,8 +560,16 @@ def main():
         models.update({"OpenVINO FP32": ov32, "OpenVINO INT8": ov8})
     if "speed" in args.steps:
         step_speed(models, args.threads)
+    if "batch" in args.steps:
+        fp32_6 = export_fp32(batch=6)
+        ov32_6, ov8_6 = openvino_models(fp32_6, batch=6)
+        models6 = {"ONNX FP32": fp32_6, "ONNX INT8": quantize_int8(fp32_6, batch=6),
+                   "OpenVINO FP32": ov32_6, "OpenVINO INT8": ov8_6}
+        step_batch(models, models6, args.threads)
     if "eval" in args.steps:
         step_eval(models, args.threads)
+    if "ci" in args.steps:
+        step_ci(models)
     if "demo" in args.steps:
         out = Path("docs") / f"track4_demo_{args.demo_video}.mp4"
         step_demo(args.demo_model, models[args.demo_model], args.threads, args.demo_video,
