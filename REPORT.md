@@ -255,6 +255,12 @@ Both models fit the parameter limit. Deployed parameters are counted the way ult
 - **Smaller head.** `reg_max=1` (direct box regression instead of DFL) is the default and removes a third of the head's parameters, with no limit on box size.
 - **The cost is harder training.** During training there are two heads: one2many (up to 10 predictions per vehicle, rich signal, learns fast) and one2one (exactly one prediction, the one deployed). The loss weight shifts linearly from one2many (0.8 → 0.1) to one2one (0.2 → 0.9) on a schedule tied to `epochs`. So the number of epochs is fixed in advance, early stopping is off (`patience=0`), and val metrics mid-training are underestimated.
 
+> **Note (added in version 3).** In the ultralytics version used (8.4.215), inference goes through the one2many head with NMS (IoU 0.7) unless the one2one head is requested explicitly; `end2end: True` in the model config does not request it. So:
+> - all version 1 and 2 metrics in this report were computed with the one2many head and NMS;
+> - `fuse` removes the one2one branch, not the one2many one. The parameter count stays the same, 488,882, because the two branches have the same structure.
+>
+> The NMS-free one2one head is trained but not yet evaluated. Its scores are lower (0.28 vs 0.48 for the same box on a test tile), so it needs its own threshold chosen on val. See [README, version 3](README.md#version-3-inference-on-the-board).
+
 ### Why a small architecture rather than pruning a large one
 
 To fit under 500k, about 80% of yolo26n's parameters (2.57M) would have to go. An experiment from a computer vision course (YOLO26s fine-tuned on VisDrone; this dataset is not used in our training) shows that heavy pruning loses to a small architecture of the same cost:
