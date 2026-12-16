@@ -6,8 +6,10 @@
 #   - легкий neck P4 -> P3 -> P4 і голова P3 + P4
 #   - nc = 1 (vehicle)
 # reg_max = 1 і end2end (NMS-free) як у стандартному YOLO26.
+# Але в ultralytics 8.4.215 end2end: True висновування не вмикає: predict, val і
+# export ідуть через голову one2many з NMS (IoU 0.7), а one2one лише навчається.
 # Параметрів: 534k під час навчання (дві голови), 491k у детекторі для борту
-# (гілка one2many видаляється під час fuse / експорту).
+# (fuse / експорт видаляє невикористану гілку one2one), 489k після злиття BatchNorm.
 
 nc: 1
 end2end: True
