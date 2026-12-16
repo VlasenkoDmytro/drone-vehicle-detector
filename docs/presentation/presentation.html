@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<title>Детектор і трекінг машин із дрона на edge</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rubik:wght@400..700&family=Inter:wght@400;600&display=swap">
+<style>
+@page { size: 1920px 1080px; margin: 0; }
+html, body { margin: 0; background: #2B2B2B; }
+section { width: 1920px; height: 1080px; box-sizing: border-box; position: relative; overflow: hidden;
+          margin: 0 auto 24px; page-break-after: always; break-after: page; }
+section aside { display: none; }
+@media print { html, body { background: none; } section { margin: 0; }
+               .reveal-up { animation: none !important; } }
+section { padding: 128px; background: #F5F4EF; color: #14213D; font-family: 'Inter', Arial, sans-serif; display: flex; flex-direction: column; }
+section h1, section h2, section h3 { font-family: 'Rubik', Arial, sans-serif; color: #14213D; margin: 0; }
+section h2 { font-size: 64px; font-weight: 600; line-height: 1.1; margin-bottom: 48px; }
+section h3 { font-size: 40px; font-weight: 600; line-height: 1.15; }
+section p { font-size: 32px; line-height: 1.4; color: #3D4A5C; margin: 0; }
+section li { font-size: 32px; line-height: 1.4; color: #3D4A5C; margin-bottom: 12px; }
+.eyebrow { font-family: 'Inter', Arial, sans-serif; font-size: 24px; letter-spacing: 0.12em; text-transform: uppercase; font-weight: 600; color: #8F4A10; margin: 0 0 16px; }
+.dark { background: #14213D; color: #F5F4EF; }
+.dark h1, .dark h2, .dark h3 { color: #F5F4EF; }
+.dark p, .dark li { color: #C9D3E3; }
+.dark .eyebrow { color: #E8A33D; }
+.cover { justify-content: flex-end; }
+.cover h1 { font-size: 96px; font-weight: 700; line-height: 1.05; width: 1500px; margin-bottom: 40px; }
+.cover .lead { font-size: 40px; color: #C9D3E3; width: 1400px; margin-bottom: 72px; }
+.cover .who { font-size: 28px; color: #E8A33D; font-weight: 600; }
+.cols { display: flex; gap: 48px; }
+.card { background: #FBFBF8; border: 2px solid #D9D6CC; border-radius: 16px; padding: 40px; display: flex; flex-direction: column; gap: 16px; flex: 1; }
+.card p { font-size: 28px; }
+.dark .card { background: #1E2E52; border-color: #33466F; }
+.big { font-family: 'Rubik', Arial, sans-serif; font-size: 88px; font-weight: 700; line-height: 1; color: #14213D; }
+.dark .big { color: #E8A33D; }
+.unit { font-size: 28px; color: #3D4A5C; }
+.tbl { border-collapse: collapse; width: 100%; }
+.tbl th { font-family: 'Rubik', Arial, sans-serif; font-size: 28px; font-weight: 600; text-align: left; color: #14213D; border-bottom: 3px solid #14213D; padding: 14px 18px; }
+.tbl td { font-size: 30px; color: #3D4A5C; border-bottom: 1px solid #D9D6CC; padding: 14px 18px; }
+.tbl tr.hl td { background: #FBEFD9; color: #14213D; font-weight: 600; }
+.note { font-size: 26px; color: #5A6577; }
+.source { position: absolute; left: 128px; bottom: 64px; width: 1664px; font-size: 24px; color: #5A6577; }
+.dark .source { color: #9FB0CC; }
+.fig { background: #FBFBF8; border: 2px solid #D9D6CC; border-radius: 16px; object-fit: contain; }
+.tag { display: inline-block; font-size: 24px; font-weight: 600; color: #14213D; background: #E8A33D; border-radius: 8px; padding: 4px 14px; }
+.flow { display: flex; align-items: stretch; gap: 0; }
+.step { flex: 1; background: #FBFBF8; border: 2px solid #D9D6CC; padding: 28px; display: flex; flex-direction: column; gap: 10px; }
+.step + .step { border-left: none; }
+.step p { font-size: 26px; }
+.step h3 { font-size: 32px; }
+.reveal-up { animation: rise 600ms ease-out both; }
+.d1 { animation-delay: 150ms; } .d2 { animation-delay: 300ms; } .d3 { animation-delay: 450ms; } .d4 { animation-delay: 600ms; }
+@keyframes rise { from { opacity: 0; transform: translateY(24px); } }
+.has-source { padding: 128px 128px 160px; }
+.tbl.compact td { font-size: 26px; padding: 10px 16px; }
+.tbl.compact th { font-size: 26px; padding: 10px 16px; }
+
+</style>
+</head>
+<body>
+<section id="cover" class="dark cover">
+<p class="eyebrow">Computer Vision Advanced · фінальний проєкт · трек 4 — Edge tracking</p>
+<h1>Детектор і трекінг машин із дрона на бортовому обчислювачі</h1>
+<p class="lead">Детектор на 489 тис. параметрів, навчений без ручної розмітки train-кліпів, ONNX / OpenVINO INT8 і ByteTrack</p>
+<p class="who">Дмитро Власенко · 16.12.2026</p>
+<aside>Привіт. Мій проєкт — трек 4, Edge tracking: детекція і трекінг машин на відео з дрона на малопотужному залізі. Розповім про задачу, як я отримав розмітку без людини, архітектуру системи на борту, покажу демо і числа: якість по дальності та швидкість PyTorch проти ONNX і INT8.</aside>
+</section>
+
+<section id="motivation">
+<p class="eyebrow">Motivation</p>
+<h2>Оператору дрона потрібні позначки машин із постійними ID — за 0.6 с і прямо на борту</h2>
+<div class="cols">
+<div class="card reveal-up d1"><p class="tag">дальність</p><h3>200–400 м — це 20–30 px</h3><p>Модель, сильна зблизька і сліпа на 300 м, — інший інструмент. Тому всі метрики окремо для 0–200 і 200–400 м.</p></div>
+<div class="card reveal-up d2"><p class="tag">дані</p><h3>Жодної розмітки</h3><p>Є лише відео. Готові аеродатасети (VisDrone та інші) заборонені умовою: розмітку має дати модель.</p></div>
+<div class="card reveal-up d3"><p class="tag">залізо</p><h3>&lt; 500 тис. параметрів</h3><p>Бортовий обчислювач до 25 Вт, радіолінк до оператора — 4 Мбіт/с у гіршому випадку.</p></div>
+</div>
+<aside>Задача з реальної практики: з дрона є відео, у ньому нічого не розмічено, а детектор має бути достатньо малим для борту. Оператор хоче бачити машини з ID не пізніше ніж за 0.6 с. Три обмеження: малі об'єкти на дальності, відсутність розмітки і слабке залізо.</aside>
+</section>
+
+<section id="intro">
+<p class="eyebrow">Introduction</p>
+<h2>Існуючі підходи і що я з них узяв</h2>
+<table class="tbl compact">
+<tr><th>Задача</th><th>Підходи (SOTA)</th><th>У проєкті</th></tr>
+<tr><td>Малий детектор</td><td>YOLO11n, YOLO26n (без NMS)</td><td>шари 0–6 YOLO26n з COCO-вагами, без рівня P5 → 489 тис. параметрів</td></tr>
+<tr><td>Малі об'єкти</td><td>SAHI: інференс тайлами</td><td>тайли 640 × 640 з перекриттям на повному кадрі</td></tr>
+<tr><td>Розмітка без людини</td><td>open-vocabulary детектори, teacher–student</td><td>YOLO11x + Grounding DINO → вчитель на треках з DINOv2</td></tr>
+<tr><td>Трекінг</td><td>ByteTrack, BoT-SORT</td><td>ByteTrack</td></tr>
+<tr><td>Edge-інференс</td><td>TensorRT, OpenVINO, INT8 PTQ</td><td>ONNX Runtime, OpenVINO + NNCF INT8</td></tr>
+</table>
+<aside>Коротко про відомі рішення. Для малих детекторів — YOLO11n і YOLO26n; я взяв перші шари YOLO26n з COCO-вагами і спростив голову. Для малих об'єктів — тайлинг як у SAHI. Для розмітки — open-vocabulary детектори і схема вчитель–учень. Трекінг — ByteTrack. Для edge — квантизація INT8 у рантаймі, що її підтримує.</aside>
+</section>
+
+<section id="labels">
+<p class="eyebrow">Description · дані</p>
+<h2>Розмітку train-кліпів дає вчитель, а не людина</h2>
+<div class="flow">
+<div class="step reveal-up d1"><h3>Кандидати</h3><p>YOLO11x і Grounding DINO на ключових кадрах</p></div>
+<div class="step reveal-up d2"><h3>Якорі</h3><p>обидві моделі згодні, DINO conf ≥ 0.4</p></div>
+<div class="step reveal-up d3"><h3>Треки</h3><p>з якорів між кадрами: рух камери скомпенсовано, схожість DINOv2</p></div>
+<div class="step reveal-up d4"><h3>Решта</h3><p>трек ≥ 3 бокси і car score ≥ 0.7 — авто; інакше сіра зона</p></div>
+</div>
+<div class="cols" style="margin-top:56px">
+<div style="flex:1"><p class="big">2111</p><p class="unit">міток авто з 3556 кандидатів, 1445 — сірі зони; людина не правила нічого</p></div>
+<div style="flex:1"><p class="big">0.92</p><p class="unit">precision вчителя проти ручної розмітки val (recall 0.74)</p></div>
+<div style="flex:1"><p class="big">407&nbsp;+&nbsp;665</p><p class="unit">авто розмічено вручну лише для val і eval</p></div>
+</div>
+<aside>Найбільше роботи — розмітка. Дві незалежні моделі пропонують кандидатів. Де обидві згодні — це якорі. Від якорів вирощуються треки через кадри з компенсацією руху камери. Те, у чому вчитель не впевнений, фарбується сірим на тайлах, щоб не вчити модель ні авто, ні фону. Людина розмічала лише val для вибору моделі й порога, і eval для метрик.</aside>
+</section>
+
+<section id="architecture" class="has-source">
+<p class="eyebrow">Description · система на борту</p>
+<h2>Архітектура: кадр 1080p → 6 тайлів → детектор → ByteTrack → оператор</h2>
+<div class="cols" style="align-items:flex-start">
+<img class="fig" src="c4_l2.png" alt="Схема C4 L2: камера, автопілот, CV-процес, відеокодер, запис на NVMe на борту; клієнт оператора і сервер навчання на землі, на стрілках формат і швидкість" style="width:920px;height:533px">
+<div style="display:flex;flex-direction:column;gap:28px;flex:1">
+<p><b>Детектор 3 Гц</b> на 6 тайлах 640, далі ByteTrack; оператору йдуть лише треки (48 Б на трек, 0.04 Мбіт/с) і відео 720p.</p>
+<p><b>Лінк 4 Мбіт/с</b> зайнятий на 39 %; при деградації спершу 360p, потім лише треки.</p>
+<p><b>ADR-001:</b> камера 1080p з кутом 43° замість 4K — 6 тайлів замість 24 за того самого розміру машин у пікселях.</p>
+</div>
+</div>
+<p class="source">Розділ «Архітектура» з ДЗ 18: C4 L2, на стрілках формат і швидкість; [П] — припущення</p>
+<aside>Це розділ архітектури з ДЗ 18. На борту камера, CV-процес і відеокодер. Детектор працює 3 рази на секунду на шести тайлах, далі трекер. Оператору йдуть лише треки і стиснуте відео. Головне архітектурне рішення в ADR-001: замість 4K-камери — 1080p з вузьким кутом, тоді машина на 400 м має той самий розмір, а тайлів у 4 рази менше.</aside>
+</section>
+
+<section id="budget" class="has-source">
+<p class="eyebrow">Description · бюджет і відмови</p>
+<h2>У SLO 600 мс резерв 42 %, а при тротлінгу затримку тримає драбина деградації</h2>
+<div class="cols">
+<div style="display:flex;flex-direction:column;gap:24px;flex:1">
+<img class="fig" src="budget.png" alt="Бюджет затримки: сума p95 349 мс проти SLO 600 мс, найбільша стадія — інференс 186 мс; знизу p50, p95 і p99 кожної виміряної стадії" style="width:780px;height:426px">
+<p class="note"><b>Σ p95 = 349 мс</b>, з них 63 % виміряно; вузьке місце — інференс, 186 мс із 219; ρ = 0.58 при 3 Гц</p>
+</div>
+<div style="display:flex;flex-direction:column;gap:24px;flex:1">
+<img class="fig" src="fault.png" alt="Вік результату під час збою CV-процесу і тротлінгу: без драбини він росте до 5 секунд, з Latest(1) і переходом на L1 лишається під межею 469 мс" style="width:780px;height:288px">
+<p class="note"><b>Тротлінг × 2</b> (ρ = 1.16): без драбини p95 віку 4660 мс і 69 % кадрів у межі; з Latest(1) і L1 (вхід 480) — 409 мс і 97 %</p>
+</div>
+</div>
+<p class="source">Ноутбук i5-1345U, ONNX Runtime FP32, 2 потоки, 300 кадрів × 3; тротлінг і невиміряні стадії — припущення</p>
+<aside>Бюджет від експозиції до позначки на екрані: сума p95 — 349 мс проти SLO 600, резерв 42 %. Вузьке місце — сама модель. Справа сценарій відмови: тротлінг удвічі. Без драбини черга росте до 5 секунд. З чергою Latest(1) і переходом на вхід 480 вік результату лишається в межах. Першим треба виміряти радіолінк — найбільше припущення.</aside>
+</section>
+
+<section id="demo">
+<p class="eyebrow">Demo</p>
+<h2>Детектор і ByteTrack на кліпі eval_F</h2>
+<div class="cols" style="align-items:flex-start">
+<img class="fig" src="../track4_demo_eval_F.webp" alt="Автомагістраль згори: далекі машини в рамках з номерами треків і кольоровими слідами руху; великі машини на передньому плані без рамок" style="width:600px;height:632px">
+<div style="display:flex;flex-direction:column;gap:32px;flex:1">
+<p><b>4K-кадр → 32 тайли 640 → ONNX Runtime FP32 → ByteTrack</b>, 10 Гц, 15 с відео; номер — ID треку, лінія — слід.</p>
+<p><b>1.1 с на кадр</b> на CPU ноутбука, бо 4K-кадр — це 32 тайли. У цільовій схемі кадр 1080p, тобто 6 тайлів, ≈ 0.19 с.</p>
+<p><b>Слабке місце видно й тут:</b> великі машини на передньому плані без рамок — таких у навчанні майже не було.</p>
+<p class="note">Повне відео: docs/track4_demo_eval_F.mp4</p>
+</div>
+</div>
+<aside>Демо на кліпі, якого модель не бачила під час навчання і вибору порога. Детектор на тайлах, далі ByteTrack, номер над рамкою — ID треку, лінія — його слід. На далеких машинах ID тримаються. На 4K-кадрі це 32 тайли, тому 1.1 секунди на кадр на ноутбуці; у схемі з 1080p і шістьма тайлами — близько 0.19 секунди. І чесно: великі машини на передньому плані модель пропускає — це та сама проблема масштабу, що на eval_E.</aside>
+</section>
+
+<section id="quality" class="has-source">
+<p class="eyebrow">Results · якість по дальності</p>
+<h2>На далеких машинах детектор рівний, слабке місце — великі машини зблизька</h2>
+<table class="tbl">
+<tr><th>Відео</th><th>Дальність</th><th>Авто</th><th>Detection rate</th><th>Precision</th><th>Хибних / хв</th></tr>
+<tr class="hl"><td>eval_F</td><td>200–400 м</td><td>123</td><td>0.78 [0.70, 0.84]</td><td>0.98 [0.93, 0.99]</td><td>2.4</td></tr>
+<tr><td>eval_F</td><td>0–200 м</td><td>105</td><td>0.81 [0.72, 0.87]</td><td>0.91 [0.83, 0.95]</td><td>9.4</td></tr>
+<tr><td>eval_E</td><td>0–200 м</td><td>29</td><td>0.52 [0.34, 0.69]</td><td>0.31 [0.20, 0.45]</td><td>60</td></tr>
+</table>
+<div class="cols" style="margin-top:48px">
+<p style="flex:1"><b>mAP@0.5 = 0.71</b> на всьому eval, 0.78 на eval_F. Без ручної розмітки train якість на рівні версії 1 з ручною перевіркою.</p>
+<p style="flex:1"><b>eval_E:</b> 72 % машин більші за 300 px, а в навчанні таких майже не було. Другий прохід на кадрі × 0.5 піднімає F1 з 0.37 до 0.65 (експеримент після eval).</p>
+</div>
+<p class="source">Версія 2, conf 0.45 обрано на val, IoU ≥ 0.3; у дужках 95 % інтервали Вілсона; eval — 31 кадр, 665 авто</p>
+<aside>Якість на відкладеному eval. На основному кліпі на 200–400 метрах знаходимо 78 % машин при precision 0.98 — саме дальня смуга, заради якої все робилося. Слабке місце — кліп eval_E, де машини великі й близькі: таких у навчанні майже не було. Другий прохід на зменшеному кадрі це лікує, але це експеримент після перегляду eval, тому окремо.</aside>
+</section>
+
+<section id="speed" class="has-source">
+<p class="eyebrow">Results · швидкість проти точності</p>
+<h2>Прискорення ×2 дає рантайм, а не INT8: ONNX Runtime FP32 — 31 мс без втрати mAP</h2>
+<table class="tbl compact">
+<tr><th>Варіант</th><th>Тайл, p50</th><th>×PyTorch</th><th>FPS кадру 1080p</th><th>mAP@0.5</th><th>DR 200–400 м</th><th>Розмір</th></tr>
+<tr><td>PyTorch FP32</td><td>65 мс</td><td>1.0</td><td>2.6</td><td>0.710</td><td>0.78</td><td>1.3 МБ</td></tr>
+<tr class="hl"><td>ONNX Runtime FP32</td><td>31 мс</td><td>2.1</td><td>5.3</td><td>0.716</td><td>0.78</td><td>2.2 МБ</td></tr>
+<tr><td>ONNX Runtime INT8</td><td>69 мс</td><td>0.95</td><td>2.4</td><td>0.689</td><td>0.79</td><td>0.8 МБ</td></tr>
+<tr><td>OpenVINO FP32</td><td>41 мс</td><td>1.6</td><td>4.0</td><td>0.716</td><td>0.78</td><td>2.2 МБ</td></tr>
+<tr><td>OpenVINO INT8 (NNCF)</td><td>33 мс</td><td>2.0</td><td>5.0</td><td>0.675</td><td>0.70</td><td>0.9 МБ</td></tr>
+</table>
+<div class="cols" style="margin-top:40px">
+<p class="note" style="flex:1"><b>INT8 у ONNX Runtime</b> повільніший за FP32: між квантованими згортками на CPU стоять пари quantize / dequantize.</p>
+<p class="note" style="flex:1"><b>OpenVINO INT8</b> — ×1.25 до свого FP32 (×2.0 до PyTorch = ×1.6 рантайм × ×1.25 INT8), але −0.04 mAP: поріг 0.45 обрано для FP32.</p>
+</div>
+<p class="source">i5-1345U, 4 потоки, тайл 640, batch 1, 10 раундів з чергуванням; FPS — кадр 1080p з 6 тайлів; mAP — eval</p>
+<aside>Вимога треку — порівняти з нативною PyTorch-моделлю, ціль ×2–3 без суттєвої втрати точності. Виконує її ONNX Runtime FP32: ×2.1 і mAP той самий. INT8 я теж зробив, статичною квантизацією з калібруванням на train. На x86 CPU він не окупився: в ONNX Runtime він навіть повільніший, в OpenVINO трохи швидший за свій FP32, але втрачає 4 пункти mAP. Це збігається з висновком заняття 16: на CPU рантайм важить більше за бітність. Чи окупиться INT8 на борту, залежить від заліза: на GPU чи NPU його треба міряти окремо — це наступний крок.</aside>
+</section>
+
+<section id="conclusions" class="dark has-source">
+<p class="eyebrow">Conclusions</p>
+<h2>Що вийшло і що далі</h2>
+<div class="cols">
+<div class="card reveal-up d1"><h3>Вийшло</h3><p>Детектор на 489 тис. параметрів без ручної розмітки train: на 200–400 м знаходить 78 % машин при precision 0.98.</p><p>ONNX FP32: 5.3 FPS кадру 1080p на CPU, бюджет 349 мс у SLO 600 мс.</p></div>
+<div class="card reveal-up d2"><h3>Слабкі місця</h3><p>Великі машини зблизька (eval_E). Eval малий: 31 кадр, 2 кліпи.</p><p>INT8 на CPU не окупився. На бортовому обчислювачі ще нічого не виміряно.</p></div>
+<div class="card reveal-up d3"><h3>Далі</h3><p>Вибрати бортовий обчислювач і переміряти на ньому FP16 / INT8; поріг для INT8 — заново на val.</p><p>Zoom-in аугментації, виміряти радіолінк, WebRTC у браузер оператора.</p></div>
+</div>
+<p class="source">Код: github.com/VlasenkoDmytro/drone-vehicle-detector · scripts/track4.py — заміри і демо</p>
+<aside>Підсумок. Вийшов малий детектор без ручної розмітки train, який добре тримає дальню смугу, і система, що вкладається в бюджет затримки на CPU. Слабкі місця: великі близькі машини і малий eval. INT8 на CPU не дав виграшу. Далі — вибрати бортовий обчислювач і переміряти все на ньому, аугментації масштабу і замір радіолінку. Дякую.</aside>
+</section>
+
+</body>
+</html>
