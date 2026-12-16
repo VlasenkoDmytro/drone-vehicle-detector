@@ -2,7 +2,7 @@
 
 **English** · [Українська](README.uk.md)
 
-> **Two versions.** This README describes version 2: the training clips are labeled by an automatic teacher, with no manual labeling. Version 1 is the submitted one (tag [`submission-v1`](https://github.com/VlasenkoDmytro/drone-vehicle-detector/tree/submission-v1)): the same detector trained on pseudo-labels reviewed by hand. It is described in the [report, sections 2–6](REPORT.md#2-labels); the versions are compared in [section 7](REPORT.md#7-version-2-training-labels-without-manual-review) and in the [results](#comparison-with-version-1) below.
+> **Versions.** This README describes version 2: the training clips are labeled by an automatic teacher, with no manual labeling. Version 1 is the submitted one (tag [`submission-v1`](https://github.com/VlasenkoDmytro/drone-vehicle-detector/tree/submission-v1)): the same detector trained on pseudo-labels reviewed by hand. It is described in the [report, sections 2–6](REPORT.md#2-labels); the versions are compared in [section 7](REPORT.md#7-version-2-training-labels-without-manual-review) and in the [results](#comparison-with-version-1) below. Version 3 keeps the version 2 model and prepares it for the board: ONNX and INT8 runtimes, speed and tracking ([below](#version-3-inference-on-the-board)).
 
 A vehicle detector (one class, `vehicle`, < 500k parameters) for drone video, with metrics reported separately for the 0–200 m and 200–400 m distance ranges. Every step is in the notebook [vehicle_det.ipynb](vehicle_det.ipynb) (version 2 — section 10); the code is in the [vehdet/](vehdet/) package. A detailed description of all steps, tables and reasoning is in the report [REPORT.md](REPORT.md); how to run it is in [docs/how_to_run.md](docs/how_to_run.md); the version 2 experiment summary is in [docs/experiments/track_assisted_labeling.md](docs/experiments/track_assisted_labeling.md) (full notes in Ukrainian).
 
@@ -108,3 +108,83 @@ F1 in 0–400 m; in brackets — the 95% interval of the difference (frame boots
 - Consider structured pruning
 
 Experiment details, limitations and possible directions are in the [report, sections 8–9](REPORT.md#8-what-next).
+
+## Version 3: inference on the board
+
+Version 3 takes the version 2 detector, unchanged, toward the board: the final project's "Tracking on Edge" direction. The course requirement: compare FPS and mAP with the native PyTorch model, target ×2–3 FPS without a substantial loss of accuracy. The script [scripts/track4.py](scripts/track4.py) exports the model, quantizes it to INT8, measures speed and accuracy and renders the tracking demo; its outputs are in [runs/v2/track4/](runs/v2/track4/).
+
+**Variants.**
+- **ONNX FP32** with the same head the metrics were computed with:
+  - YOLO26 trains two heads: one2one (one box per vehicle, no NMS) and one2many (several boxes, duplicates removed by NMS);
+  - in ultralytics 8.4.215, inference uses one2many with NMS (IoU 0.7) unless one2one is requested explicitly, so all version 1 and 2 metrics are for one2many ([report note](REPORT.md#why-yolo26-and-not-yolo11));
+  - the ONNX model keeps one2many and does the NMS in code, so its predictions match PyTorch.
+- **INT8**, static quantization calibrated on 128 tiles from the training clips (never eval):
+  - ONNX Runtime: QDQ, Conv only, per-channel weights, the 4 output convolutions of the head kept in float;
+  - OpenVINO with NNCF: the same tiles, the same head convolutions kept in float.
+- **OpenVINO FP32** for comparison.
+
+The threshold is conf = 0.45 from val for all variants; nothing is tuned on eval.
+
+**Speed.** The time of one 1080p frame (6 tiles of 640 × 640), network only, on a laptop CPU Intel i5-1345U with 4 threads. The tiles are fed in two ways: 6 runs with batch 1, or one run with batch 6. There were 3 repeats of 100 frames, each after 10 warm-up frames; in each of the 10 rounds of a repeat the order of the variants is shuffled.
+
+| variant | 6 × batch 1, ms | batch 6, ms | gain from batch 6 | faster mode | FPS | × PyTorch | file, MB |
+|---|---|---|---|---|---|---|---|
+| PyTorch FP32 | 349 [305–351] | 400 [354–402] | 0.87 [0.86–0.87] | 6 × batch 1 | 2.9 | 1.00 | 1.28 |
+| **ONNX Runtime FP32** | **139** [124–141] | 154 [139–156] | 0.89 [0.89–0.92] | 6 × batch 1 | **7.2** | **2.47** [2.46–2.52] | 2.17 |
+| ONNX Runtime INT8 | 315 [283–325] | 366 [334–368] | 0.86 [0.85–0.88] | 6 × batch 1 | 3.2 | 1.08 [1.07–1.11] | 0.83 |
+| OpenVINO FP32 | 195 [179–196] | 171 [157–171] | 1.14 [1.14–1.15] | batch 6 | 5.9 | 2.04 [1.95–2.05] | 2.22 |
+| OpenVINO INT8 | 144 [134–144] | **114** [108–118] | 1.24 [1.22–1.26] | batch 6 | **8.8** | **2.98** [2.82–3.05] | 0.94 |
+
+- The values are medians over the 3 repeats. In brackets is the [min–max] range over the repeats. It is a range, not a confidence interval: 3 repeats are too few for one.
+- "× PyTorch" compares the faster mode of the variant with the faster mode of PyTorch (6 × batch 1) within the same repeat.
+- The ratios are stable between repeats. The absolute times change by 10–15 % with the state of the laptop.
+- An earlier single measurement per tile, with batch 1 and a fixed order ([speed_t4.csv](runs/v2/track4/speed_t4.csv)), gave the same ranking: ONNX Runtime FP32 ×2.1, OpenVINO INT8 ×2.0.
+
+**Accuracy.** Measured on eval with the same code as the main results, threshold 0.45.
+- The 200–400 m range is taken over all of eval. All such vehicles are in `eval_F`; precision is lower than in the main table because `eval_E` adds false boxes of that size.
+- In brackets are 95% intervals: Wilson for detection rate and precision. For mAP and for the differences from PyTorch, a paired bootstrap over the 28 eval frames (2000 resamples, the same frames for all variants).
+
+| variant | mAP@0.5, 0–400 m | Δ mAP vs PyTorch | detection rate 200–400 m | Δ vs PyTorch | precision 200–400 m | Δ vs PyTorch |
+|---|---|---|---|---|---|---|
+| PyTorch FP32 | 0.710 [0.636, 0.765] | — | 0.78 [0.70, 0.84] | — | 0.95 [0.89, 0.97] | — |
+| **ONNX Runtime FP32** | 0.716 [0.641, 0.771] | +0.006 [0.000, 0.013] | 0.78 [0.70, 0.84] | 0 | 0.95 [0.89, 0.97] | 0 |
+| ONNX Runtime INT8 | 0.689 [0.608, 0.750] | −0.021 [−0.056, 0.011] | 0.79 [0.71, 0.85] | +0.008 [0.000, 0.028] | 0.93 [0.87, 0.97] | −0.012 [−0.049, 0.016] |
+| OpenVINO FP32 | 0.716 [0.641, 0.771] | +0.006 [0.000, 0.013] | 0.78 [0.70, 0.84] | 0 | 0.95 [0.89, 0.97] | 0 |
+| OpenVINO INT8 | 0.675 [0.603, 0.733] | **−0.035 [−0.067, −0.005]** | 0.70 [0.61, 0.77] | **−0.081 [−0.137, −0.033]** | 0.98 [0.92, 0.99] | +0.031 [0.001, 0.075] |
+
+The intervals of the values themselves are wide and overlap: eval is small. So the conclusions rest on the paired differences: the same frames for both variants make them much narrower.
+
+- **The target is met by ONNX Runtime FP32:** ×2.5 with no loss of accuracy.
+  - At the 0.45 threshold its detections are the same as PyTorch's: the differences in detection rate and precision are 0.
+  - mAP differs by +0.006 [0.000, 0.013], only in low-confidence boxes.
+- **The speed-up comes from the runtime, not from INT8.**
+  - ONNX Runtime INT8 gives only ×1.1 to PyTorch.
+  - OpenVINO INT8 with batch 6 is the fastest variant (×3.0), but it is the only one with a proven loss of accuracy: mAP −0.035 [−0.067, −0.005], and that interval excludes zero.
+  - The mAP drop of ONNX Runtime INT8 (−0.021) is within noise.
+- **Batch 6 helps only OpenVINO:** ×1.14 for FP32, ×1.24 for INT8. PyTorch and ONNX Runtime are 11–14 % slower with it. A likely reason: they already spread one tile over the 4 threads, and the intermediate data of 6 tiles no longer fits in the CPU cache. This explanation has not been verified.
+- **OpenVINO INT8 lowers the confidence scores.** At the same threshold, detection rate at 200–400 m changes by −0.08 [−0.14, −0.03] and precision by +0.03 [0.00, 0.08]. Re-choosing the threshold on val would restore the balance between found vehicles and false alarms, but not mAP: mAP does not depend on the threshold. This has not been done yet.
+- **The INT8 models for batch 6 were quantized separately.** The batch size is fixed in the graph, so the batch 1 model could not simply take 6 tiles. Calibration used the same tiles, in groups of 6. Their scores differ from the batch 1 models by up to 0.19 at some positions, and their accuracy on eval has not been measured. The speed table holds for them; the accuracy table is for the batch 1 models.
+- **Whether INT8 pays off on the board depends on the hardware.** On a GPU or NPU with INT8 support it has to be measured separately.
+
+**Tracking demo:** ONNX Runtime FP32 + ByteTrack on 15 s of `eval_F` at 10 Hz. The number is the track ID; the line is the track's trail (its last 15 centers). Full video: [docs/track4_demo_eval_F.mp4](docs/track4_demo_eval_F.mp4).
+
+![Highway from above: far vehicles in boxes with track IDs and colored trails; large vehicles in the foreground without boxes](docs/track4_demo_eval_F.webp)
+
+- ByteTrack thresholds: a track starts and is matched first at the detector threshold 0.45; boxes down to 0.1 are matched in the second stage; a lost track is kept for 1 s.
+- The `eval_F` frame is vertical 4K, i.e. 32 tiles, so detection + tracking take 1.1 s per frame (p50) on the laptop. With a 1080p camera (6 tiles) it would be ≈ 0.19 s.
+- IDs hold on far vehicles. Large near vehicles are missed: the same scale problem as on `eval_E`.
+
+**Presentation** of the project (in Ukrainian): [docs/presentation/presentation.pdf](docs/presentation/presentation.pdf), speaker notes: [docs/presentation/speaker_notes.md](docs/presentation/speaker_notes.md).
+
+**How to run** (results go to `runs/v2/track4/`, the demo to `docs/`):
+
+```
+python scripts/track4.py                                  # export, INT8, speed, eval, demo
+python scripts/track4.py --steps speed --threads 2
+python scripts/track4.py --steps demo --demo-video eval_F --demo-start 10 --demo-len 15
+```
+
+**What next for version 3:**
+- choose the onboard computer and repeat the measurements on it;
+- re-choose the INT8 threshold on val;
+- evaluate the NMS-free one2one head with its own threshold chosen on val. If it is not worse, the board needs no NMS.
